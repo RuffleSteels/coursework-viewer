@@ -5,9 +5,6 @@ import { Providers } from "./components/Providers";
 export const metadata: Metadata = {
   title: "Vellum",
   description: "End-to-end encrypted presentations with live slide editing, fonts, bookmarks, and video",
-  icons: {
-    icon: `${process.env.NEXT_PUBLIC_BASE_PATH || ""}/icon.svg`,
-  },
 };
 
 export default function RootLayout({
