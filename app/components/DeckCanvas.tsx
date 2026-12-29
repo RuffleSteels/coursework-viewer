@@ -11,6 +11,7 @@ export const DeckCanvas=memo(function DeckCanvas({deck,page,small=false}:{deck:D
     let stopped=false,release:(()=>void)|undefined;
     async function draw(){
       try{
+        fail(false);
         await deck.paint(page-1,canvas,small);
         if(stopped)return;
         canvas.dataset.ready="true";

@@ -1279,7 +1279,7 @@ export function SlideViewer({
                                         height: '100%',
                                     }}>
                                         {privateDeck ? <>
-                                            <DeckCanvas key={currentPage+"-"+revision} deck={privateDeck} page={currentPage}/>
+                                            <DeckCanvas key={revision} deck={privateDeck} page={currentPage}/>
                                             <TextBlockLayer
                                                 blocks={textBlocks}
                                                 currentPage={currentPage}

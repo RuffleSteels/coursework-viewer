@@ -76,6 +76,39 @@ export function lazyViewer({manifest,edited,read,readPreview,loadFull,write,font
     : Array.from({length:count},(_,i)=>i);
   const mapIndex=n=>slideOrder[n]??n;
   let fullViewerPromise=null;
+  const previewPromises=new Map();
+  const canvasTokens=new WeakMap();
+
+  function fetchPreviewBytes(orig){
+    const cached=previewCache.get(orig);
+    if(cached)return Promise.resolve(cached);
+    let pending=previewPromises.get(orig);
+    if(!pending){
+      pending=Promise.resolve(readPreview(orig)).then(bytes=>{
+        previewPromises.delete(orig);
+        if(bytes)previewCache.set(orig,bytes);
+        return bytes;
+      }).catch(err=>{
+        previewPromises.delete(orig);
+        throw err;
+      });
+      previewPromises.set(orig,pending);
+    }
+    return pending;
+  }
+
+  function prefetchAround(n){
+    for(const offset of [1,2,3,-1]){
+      const idx=n+offset;
+      if(idx<0||idx>=count)continue;
+      const orig=mapIndex(idx);
+      if(edited.has(orig)){
+        if(!patches.has(orig))void loadPatch(orig).catch(()=>{});
+      }else if(!previewCache.has(orig)&&!previewPromises.has(orig)){
+        void fetchPreviewBytes(orig).catch(()=>{});
+      }
+    }
+  }
 
   function ensureFull(){
     if(!fullViewerPromise){
@@ -121,27 +154,32 @@ export function lazyViewer({manifest,edited,read,readPreview,loadFull,write,font
       return v.videos(n,host);
     },
     async paint(n,canvas,small){
+      const token=(canvasTokens.get(canvas)||0)+1;
+      canvasTokens.set(canvas,token);
       const orig=mapIndex(n);
-      canvas.width=small?320:1600;
-      canvas.height=Math.round(canvas.width/ratio);
+      const targetW=small?320:1600;
+      const targetH=Math.round(targetW/ratio);
+      if(!small)prefetchAround(n);
+      const drawBitmap=async(bytes)=>{
+        const image=await createImageBitmap(new Blob([bytes]));
+        if(canvasTokens.get(canvas)!==token){image.close();return;}
+        if(canvas.width!==targetW||canvas.height!==targetH){
+          canvas.width=targetW;
+          canvas.height=targetH;
+        }
+        canvas.getContext("2d").drawImage(image,0,0,targetW,targetH);
+        image.close();
+      };
       if(edited.has(orig)){
         const patch=await loadPatch(orig);
         if(patch.files[PREVIEW_KEY]){
-          const image=await createImageBitmap(new Blob([patch.files[PREVIEW_KEY]]));
-          canvas.getContext("2d").drawImage(image,0,0,canvas.width,canvas.height);
-          image.close();
+          await drawBitmap(patch.files[PREVIEW_KEY]);
           return;
         }
       }
-      let bytes=previewCache.get(orig);
-      if(!bytes){
-        bytes=await readPreview(orig);
-        if(bytes)previewCache.set(orig,bytes);
-      }
+      const bytes=await fetchPreviewBytes(orig);
       if(bytes){
-        const image=await createImageBitmap(new Blob([bytes]));
-        canvas.getContext("2d").drawImage(image,0,0,canvas.width,canvas.height);
-        image.close();
+        await drawBitmap(bytes);
         return;
       }
       const v=await ensureFull();
@@ -233,27 +271,34 @@ export function viewer({file,pages,edited,read,write,name,fontState,saveFonts,in
     async videos(n,host){const orig=mapIndex(n);return playVideos(await current(orig),orig,host)},
     async paint(n,canvas,small){
       const orig=mapIndex(n);
-      canvas.width=small?320:1600;
-      canvas.height=Math.round(canvas.width*source.h/source.w);
+      const targetW=small?320:1600;
+      const targetH=Math.round(targetW*source.h/source.w);
+      const drawBitmap=async(bytes)=>{
+        const image=await createImageBitmap(new Blob([bytes]));
+        if(canvas.width!==targetW||canvas.height!==targetH){
+          canvas.width=targetW;
+          canvas.height=targetH;
+        }
+        canvas.getContext("2d").drawImage(image,0,0,targetW,targetH);
+        image.close();
+      };
       if(edited.has(orig)){
         const patch=await load(orig);
         if(patch.files[PREVIEW_KEY]){
-          const image=await createImageBitmap(new Blob([patch.files[PREVIEW_KEY]]));
-          canvas.getContext("2d").drawImage(image,0,0,canvas.width,canvas.height);
-          image.close();
+          await drawBitmap(patch.files[PREVIEW_KEY]);
           return;
         }
       } else if(pages[orig]){
-        const image=await createImageBitmap(new Blob([pages[orig]]));
-        canvas.getContext("2d").drawImage(image,0,0,canvas.width,canvas.height);
-        image.close();
+        await drawBitmap(pages[orig]);
         return;
       }
       await ensureSlideFonts(orig);
       const pkg=await current(orig);
       const deck=await openDeck(pkg.single(orig));
       try{
-        await deck.render(0,canvas,{fit:"contain",width:canvas.width,height:canvas.height,dpr:1});
+        canvas.width=targetW;
+        canvas.height=targetH;
+        await deck.render(0,canvas,{fit:"contain",width:targetW,height:targetH,dpr:1});
       }finally{deck.destroy()}
     },
     edit:write?async(n,canvas)=>{
