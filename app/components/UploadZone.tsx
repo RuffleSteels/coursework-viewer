@@ -442,7 +442,7 @@ export function UploadZone({ isSignedIn = false, onStageChange, onUploaded, onPu
           <div className="studio-format-pills">
             <span>PPTX</span>
             <span>PDF</span>
-            <span>Up to 100 MB</span>
+            <span>Up to 1 GB</span>
           </div>
         </button>
       ) : (

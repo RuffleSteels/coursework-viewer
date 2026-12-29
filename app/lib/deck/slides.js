@@ -18,7 +18,7 @@ export async function prepare(data,report){
   const parts=[magic,word(data.byteLength),data];
   for(const page of pages)parts.push(word(page.size),page);
   const blob=new Blob(parts);
-  if(blob.size>150*1024*1024)throw Error("Presentation and previews exceed 150 MiB.");
+  if(blob.size>245*1024*1024)throw Error("Presentation and previews exceed 245 MiB.");
   return blob;
 }
 

@@ -349,7 +349,7 @@ export class Package {
     const files=Object.create(null);
     for(const [key,data] of Object.entries(this.files)){
       if(!data)continue;
-      files[key]=/\.(xml|rels)$/i.test(key)?[data,{level:3}]:data;
+      files[key]=/\.(xml|rels)$/i.test(key)?[data,{level:9}]:data;
     }
     return zipSync(files,{level:0});
   }

@@ -79,14 +79,25 @@ export async function inspectPptxFonts(file,report){
 
 export async function upload(file,report,fontBundle){
   const page=location.origin+"/coursework/view/private";
-  if (!file?.size || file.size>100*1024*1024) throw Error("Choose a non-empty file up to 100 MiB.");
+  const isPptx=/\.pptx$/i.test(file?.name||"");
+  const maxRawBytes=isPptx?1024*1024*1024:240*1024*1024;
+  if (!file?.size || file.size>maxRawBytes) {
+    throw Error(isPptx?"Choose a non-empty .pptx file up to 1 GB.":"Choose a non-empty .pdf file up to 240 MB.");
+  }
 
   let error = "Couldn’t open this file. Choose a valid PDF or unprotected .pptx file.";
   try {
     report("Checking your file…");
     let data = await file.arrayBuffer();
-    if (/\.pptx$/i.test(file.name)) data=await (await import("./slides.js")).prepare(data,report);
-    else if (!/\.pdf$/i.test(file.name) || new TextDecoder().decode(data.slice(0,5))!=="%PDF-") throw Error();
+    if (isPptx) {
+      const { optimizePptxBuffer } = await import("./optimize.js");
+      const opt = await optimizePptxBuffer(data, { report });
+      data = await (await import("./slides.js")).prepare(opt.bytes, report);
+    } else if (!/\.pdf$/i.test(file.name) || new TextDecoder().decode(data.slice(0,5))!=="%PDF-") throw Error();
+    const payloadSize = (data instanceof Blob ? data.size : data.byteLength) + encode(file.name).byteLength + 1;
+    if (payloadSize > 248 * 1024 * 1024) {
+      throw Error("Optimized file is still over the 248 MB storage limit.");
+    }
     report("Encrypting on this device…");
     error = "Encryption failed. Use a modern browser over HTTPS.";
     const key = hex(random(32)), iv = random(12), token = hex(random(32));
@@ -128,7 +139,7 @@ export async function upload(file,report,fontBundle){
       owner:page+"#owner/"+id+"/"+key+"/"+token,
       remove:page+"#delete/"+token
     };
-  } catch(e){throw Error(/^(PowerPoint|Presentation and previews|Up to 300)/.test(e.message)?e.message:error)}
+  } catch(e){throw Error(/^(PowerPoint|Presentation and previews|Up to 300|Optimized file|Choose a non-empty)/.test(e.message)?e.message:error)}
 }
 
 export async function removeFile(token) {
