@@ -21,6 +21,6 @@ export async function POST(req: Request, {params}: {params: Promise<{id: string}
   if (!current.passwordHash) updatePresentationMeta(id, {password:undefined, passwordHash:hash});
   const response = NextResponse.json({success:true});
   response.cookies.set("viewer-" + id, grant({...current,passwordHash:hash}, Date.now()+86400000),
-    {httpOnly:true, sameSite:"lax", secure:process.env.NODE_ENV === "production", path:"/coursework", maxAge:86400});
+    {httpOnly:true, sameSite:"lax", secure:process.env.NODE_ENV === "production", path:process.env.NEXT_PUBLIC_BASE_PATH || "/", maxAge:86400});
   return response;
 }

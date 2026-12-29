@@ -12,6 +12,20 @@ Dockerfile and .dockerignore.
 Run `npm run lint`, `npm run build`, then `npm test`. The test launches the
 standalone server on loopback port 39156 and uses temporary data inside the build.
 
+## Upload lifecycle
+
+Sign in before selecting a file. The browser checks the session before encryption, and the vault checks it again when accepting a new file. View links and published presentations still work without a sign-in.
+
+New files and initial font data are staged under the uploading account until the library save. If the save fails, keep the tab open and retry within an hour. At startup and every five minutes, the Node server removes staging directories and temporary transfer files older than an hour. Cleanup skips existing permanent files, including older guest uploads, because some are still accessible by shared links.
+
+## Shared presentations
+
+Signed-in viewers can reopen their last 100 distinct shared presentations from **Shared with you**. The server stores the original view link in a separate encrypted account library after the file opens. Protected links still require the password on each new visit. Owner links and unsuccessful opens are excluded.
+
+Owners can use **Share** to replace a link, set or change a password, or stop sharing. Changing access removes any public listing. Send the new link to readers. Earlier links stop authorising requests, including requests for edits. Already downloaded files and content loaded in an open tab cannot be recalled.
+
+Back up the whole vault, including each `changes-<id>/access` file. The absence of that file denotes original, unrestricted link access for compatibility. The library write queue assumes one Node server process per data directory.
+
 ## Oracle rollout
 
 1. Back up the private environment, presentation files and Nginx config outside the web root.

@@ -1,4 +1,5 @@
-const api="/coursework/api/vault";
+const BASE = process.env.NEXT_PUBLIC_BASE_PATH || "";
+const api = BASE + "/api/vault";
 const hex = bytes => Array.from(new Uint8Array(bytes), n=>n.toString(16).padStart(2,"0")).join("");
 const bytes = str => Uint8Array.from(str.match(/../g), pair=>parseInt(pair,16));
 const encode = text => new TextEncoder().encode(text);
@@ -32,15 +33,15 @@ async function deriveShareKey(password,salt,use){
 
 export async function createPasswordShareLink(viewLink,password){
   if(!password||password.length<4)throw Error("Choose a password of at least 4 characters.");
-  const m=String(viewLink||"").match(/^(.*)#view\/([a-f0-9]{64})\/([a-f0-9]{64})$/);
+  const m=String(viewLink||"").match(/^(.*)#view\/([a-f0-9]{64})\/([a-f0-9]{64})(?:\/([a-f0-9]{64}))?$/);
   if(!m)throw Error("Invalid share link.");
-  const [,prefix,id,rawKeyHex]=m;
+  const [,prefix,id,rawKeyHex,grant=""]=m;
   const salt=random(16),iv=random(12);
   const wrapKey=await deriveShareKey(password,salt,"encrypt");
   const wrapped=new Uint8Array(await crypto.subtle.encrypt(
     {name:"AES-GCM",iv,additionalData:encode("coursework-share-v1:"+id)},
     wrapKey,
-    bytes(rawKeyHex)
+    bytes(rawKeyHex+grant)
   ));
   const packed=new Uint8Array(salt.length+iv.length+wrapped.length);
   packed.set(salt,0);packed.set(iv,16);packed.set(wrapped,28);
@@ -61,7 +62,8 @@ export async function unlockLockedFragment(fragment,password){
       unwrapKey,
       wrapped
     ));
-    return `view/${id}/${hex(rawKey)}`;
+    if(rawKey.length!==32 && rawKey.length!==64)throw Error();
+    return `view/${id}/${hex(rawKey.slice(0,32))}`+(rawKey.length===64?"/"+hex(rawKey.slice(32)):"");
   }catch{
     throw Error("Incorrect password.");
   }
@@ -77,8 +79,8 @@ export async function inspectPptxFonts(file,report){
   return resolvePptxFontsForUpload(pkg,report);
 }
 
-export async function upload(file,report,fontBundle){
-  const page=location.origin+"/coursework/view/private";
+export async function upload(file,report,fontBundle,accountId){
+  const page=location.origin+BASE+"/view/private";
   const isPptx=/\.pptx$/i.test(file?.name||"");
   const maxRawBytes=isPptx?1024*1024*1024:240*1024*1024;
   if (!file?.size || file.size>maxRawBytes) {
@@ -98,6 +100,9 @@ export async function upload(file,report,fontBundle){
     if (payloadSize > 248 * 1024 * 1024) {
       throw Error("Optimized file is still over the 248 MB storage limit.");
     }
+    error = "Sign in again before uploading.";
+    const session = await fetch(BASE+"/api/auth/session", {cache:"no-store", credentials:"same-origin"});
+    if (!accountId || !session.ok || (await session.json()).user?.id !== accountId) throw Error();
     report("Encrypting on this device…");
     error = "Encryption failed. Use a modern browser over HTTPS.";
     const key = hex(random(32)), iv = random(12), token = hex(random(32));
@@ -107,8 +112,9 @@ export async function upload(file,report,fontBundle){
     const ciphertext = await crypto.subtle.encrypt(options(iv,id),encKey,payload);
     report("Uploading encrypted file…");
     error = "Upload failed. Check your connection and try again.";
-    const result = await request(api,{method:"POST",headers:{"X-Object":id},
+    const result = await fetch(api,{method:"POST",credentials:"same-origin",redirect:"error",headers:{"X-Object":id,"X-Account-Id":accountId},
       body:new Blob([iv,ciphertext],{type:"application/octet-stream"})});
+    if (result.status === 401) error = "Sign in again before uploading.";
     if (!result.ok) throw Error();
 
     // Encrypt and store font metadata & user-uploaded custom fonts in the vault
@@ -126,9 +132,10 @@ export async function upload(file,report,fontBundle){
         ignored: fontBundle.ignored || [],
       }));
       const fontCipher = await crypto.subtle.encrypt(options(fontIv, id + ":slide:fonts"), encKey, fontPlain);
-      const fontRes = await request(api + "?slide=fonts", {
+      const fontRes = await fetch(api + "?slide=fonts", {
+        credentials: "same-origin", redirect: "error",
         method: "PUT",
-        headers: { Authorization: "Bearer " + token, "If-Match": "none" },
+        headers: { Authorization: "Bearer " + token, "If-Match": "none", "X-Account-Id": accountId },
         body: new Blob([fontIv, fontCipher], { type: "application/octet-stream" }),
       });
       if (!fontRes.ok) throw Error();
@@ -147,49 +154,93 @@ export async function removeFile(token) {
   if(!result.ok)throw Error("Deletion failed");
 }
 
-export async function openFile(fragment) {
+export async function openFile(fragment, originalFragment = fragment, onProgress) {
     const [role,id,key,token]=fragment.split("/");
     if(!/^(view|owner)$/.test(role)||![id,key].every(v=>/^[a-f0-9]{64}$/.test(v)))throw Error();
     if(role==="owner"&&(!/^[a-f0-9]{64}$/.test(token)||hex(await crypto.subtle.digest("SHA-256",encode(token)))!==id))throw Error();
-    const res = await request(api+"?id="+id);
-    if (!res.ok) throw Error();
-    const body = new Uint8Array(await res.arrayBuffer());
-    const data = new Uint8Array(await crypto.subtle.decrypt(options(body.slice(0,12),id),
-      await keyFor(key,"decrypt"),body.slice(12)));
-    const split=data.indexOf(0);
-    if(split<1 || split>2048) throw Error();
-    const name=new TextDecoder().decode(data.slice(0,split));
-    const pdf=/\.pdf$/i.test(name);
-    if (!pdf && !/\.pptx$/i.test(name)) throw Error();
-    const input=data.subarray(split+1);
-    const slides=pdf?null:await import("./slides.js");
-    const {file,pages}=pdf?{file:input}:slides.unpack(input);
+    if(token&&!/^[a-f0-9]{64}$/.test(token))throw Error();
+    const access = token ? {headers:{Authorization:"Bearer "+token}} : {};
+    onProgress?.({ label: "Opening presentation…", pct: null });
 
-    const edited=new Set((res.headers.get("X-Edited")||"").split(",").filter(Boolean).map(Number));
-    const settings=(iv,n)=>options(iv,id+":slide:"+n);
-    async function read(n){
-      const result=await request(api+"?id="+id+"&slide="+n);
-      if(!result.ok)throw Error();
-      const tag=result.headers.get("ETag");
-      if(result.status===204)return {tag};
-      const encrypted=new Uint8Array(await result.arrayBuffer());
-      const plain=await crypto.subtle.decrypt(settings(encrypted.subarray(0,12),n),await keyFor(key,"decrypt"),encrypted.subarray(12));
-      return {tag,data:new Uint8Array(plain)};
+    const decryptKeyPromise = keyFor(key, "decrypt");
+    const slidesModPromise = import("./slides.js");
+
+    // 1. Fetch lightweight metadata + presigned R2 URLs (~2 KB)
+    const metaRes = await request(api+"?id="+id+"&meta=1", access);
+    if (!metaRes.ok) throw Error();
+    const meta = await metaRes.json();
+    const edited = new Set(Array.isArray(meta.edited) ? meta.edited.map(Number) : []);
+    const slideUrls = meta.slideUrls || {};
+    const settings = (iv, n) => options(iv, id + ":slide:" + n);
+
+    async function read(n, { cacheable = false } = {}) {
+      const cacheKey = `${api}?id=${id}&slide=${n}`;
+      if (cacheable && typeof caches !== "undefined") {
+        try {
+          const cache = await caches.open("vellum-vault-v1");
+          const hit = await cache.match(cacheKey);
+          if (hit) {
+            const encrypted = new Uint8Array(await hit.arrayBuffer());
+            const plain = await crypto.subtle.decrypt(settings(encrypted.subarray(0, 12), n), await decryptKeyPromise, encrypted.subarray(12));
+            return { tag: "cached", data: new Uint8Array(plain) };
+          }
+        } catch {}
+      }
+
+      // Prefer direct CDN / R2 URL (skips Next.js proxy hop) for read-only / preview chunks
+      let result = null;
+      const directUrl = slideUrls[String(n)];
+      if (directUrl && (cacheable || role !== "owner")) {
+        try {
+          const isVersionedCdn = directUrl.includes("?v=");
+          const r = await fetch(directUrl, { mode: "cors", credentials: "omit", cache: isVersionedCdn ? "default" : "no-store" });
+          if (r.ok) result = r;
+        } catch {}
+      }
+      if (!result) {
+        result = await request(api + "?id=" + id + "&slide=" + n, access);
+      }
+      if (!result.ok) throw Error();
+      const tag = result.headers.get("ETag") || "none";
+      if (result.status === 204) return { tag };
+      const encrypted = new Uint8Array(await result.arrayBuffer());
+      if (cacheable && typeof caches !== "undefined") {
+        void caches.open("vellum-vault-v1").then((c) =>
+          c.put(cacheKey, new Response(encrypted, { headers: { "Content-Type": "application/octet-stream" } }))
+        ).catch(() => {});
+      }
+      const plain = await crypto.subtle.decrypt(settings(encrypted.subarray(0, 12), n), await decryptKeyPromise, encrypted.subarray(12));
+      return { tag, data: new Uint8Array(plain) };
     }
-    async function write(n,patch,tag){
-      const iv=random(12);
-      const encrypted=await crypto.subtle.encrypt(settings(iv,n),await keyFor(key,"encrypt"),patch);
-      const result=await request(api+"?slide="+n,{method:"PUT",headers:{Authorization:"Bearer "+token,"If-Match":tag},
-        body:new Blob([iv,encrypted],{type:"application/octet-stream"})});
-      if(result.status===409)throw Error("This slide changed elsewhere. Reopen your editing link.");
-      if(!result.ok)throw Error("Save failed. Check your connection and available space.");
+
+    async function write(n, patch, tag) {
+      const iv = random(12);
+      const encrypted = await crypto.subtle.encrypt(settings(iv, n), await keyFor(key, "encrypt"), patch);
+      const result = await request(api + "?slide=" + n, {
+        method: "PUT",
+        signal: AbortSignal.timeout(25000),
+        headers: { Authorization: "Bearer " + token, "If-Match": tag },
+        body: new Blob([iv, encrypted], { type: "application/octet-stream" }),
+      });
+      if (result.status === 409) throw new DOMException("This slide changed elsewhere. Reopen your editing link.", "VersionConflict");
+      if (!result.ok) throw Error("Save failed. Check your connection and available space.");
       return result.headers.get("ETag");
     }
 
-    const fontsRecord = res.headers.has("X-Fonts") ? await read("fonts") : { tag: "none" };
-    const fontState = fontsRecord.data
-      ? JSON.parse(new TextDecoder().decode(fontsRecord.data))
-      : { uploaded: {}, mapped: {}, ignored: [] };
+    // Kick off metadata reads in parallel
+    const orderPromise = meta.hasOrder ? read("order") : Promise.resolve({ tag: "none" });
+    const bookmarksPromise = meta.hasBookmarks ? read("bookmarks") : Promise.resolve({ tag: "none" });
+    const notesPromise = meta.hasNotes ? read("notes") : Promise.resolve({ tag: "none" });
+
+    // Lazy-load custom font settings in background (only needed for Edit Slide)
+    let fontsRecord = { tag: "none" };
+    const fontState = { uploaded: {}, mapped: {}, ignored: [] };
+    if (meta.hasFonts) {
+      void read("fonts").then((rec) => {
+        fontsRecord = rec;
+        if (rec.data) Object.assign(fontState, JSON.parse(new TextDecoder().decode(rec.data)));
+      }).catch(() => {});
+    }
     let fontQueue = Promise.resolve();
     const saveFonts = role !== "owner" ? null : next => {
       const pending = fontQueue.then(async () => {
@@ -199,7 +250,176 @@ export async function openFile(fragment) {
       return pending;
     };
 
-    const orderRecord = res.headers.has("X-Order") ? await read("order") : { tag: "none" };
+    const resolveViewLink = () => {
+      const base = location.origin + BASE + "/view/private#";
+      if (role === "owner") {
+        const [mode, value] = (meta.viewerAccess || "").split("/");
+        if (mode === "original") return base + `view/${id}/${key}`;
+        if (mode === "view") return base + `view/${id}/${key}/${value}`;
+        if (mode === "locked") return base + `locked/${id}/${value}`;
+        return "";
+      }
+      if (originalFragment.startsWith("locked/" + id + "/") || originalFragment.startsWith("view/" + id + "/")) {
+        return base + originalFragment;
+      }
+      return "";
+    };
+
+    // Helper to fetch & decrypt the full encrypted file (from CacheStorage -> presigned R2 URL -> /api/vault)
+    async function loadFullFile(progressCb) {
+      const total = Number(meta.size || 0);
+      const cacheKey = `${api}?id=${id}&v=${total}`;
+      let body = null;
+      if (total > 0 && typeof caches !== "undefined") {
+        try {
+          const cache = await caches.open("vellum-vault-v1");
+          const cached = await cache.match(cacheKey);
+          if (cached) {
+            progressCb?.({ label: "Opening presentation…", pct: 100, loadedMB: total / (1024 * 1024), totalMB: total / (1024 * 1024), remainingMB: 0, etaSec: null });
+            body = new Uint8Array(await cached.arrayBuffer());
+          }
+        } catch {}
+      }
+
+      if (!body) {
+        let res = null;
+        if (meta.fileUrl) {
+          try {
+            const isVersionedCdn = meta.fileUrl.includes("?v=");
+            const direct = await fetch(meta.fileUrl, { mode: "cors", credentials: "omit", cache: isVersionedCdn ? "default" : "no-store" });
+            if (direct.ok) res = direct;
+          } catch {}
+        }
+        if (!res) {
+          res = await request(api + "?id=" + id, access);
+          if (!res.ok) throw Error();
+        }
+        const streamTotal = total || Number(res.headers.get("X-File-Size") || res.headers.get("Content-Length") || "0");
+        if (res.body) {
+          const reader = res.body.getReader();
+          const chunks = [];
+          let loaded = 0, lastUpdate = 0;
+          const startedAt = performance.now();
+          const totalMB = streamTotal > 0 ? streamTotal / (1024 * 1024) : 0;
+          progressCb?.({ label: "Opening presentation…", pct: streamTotal > 0 ? 0 : null, loadedMB: 0, totalMB, remainingMB: totalMB, etaSec: null });
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            chunks.push(value);
+            loaded += value.byteLength;
+            const now = performance.now();
+            if (now - lastUpdate > 60 || (streamTotal > 0 && loaded >= streamTotal)) {
+              lastUpdate = now;
+              const elapsedSec = (now - startedAt) / 1000;
+              const loadedMB = loaded / (1024 * 1024);
+              const remainingBytes = streamTotal > 0 ? Math.max(0, streamTotal - loaded) : 0;
+              const remainingMB = remainingBytes / (1024 * 1024);
+              const speedBps = elapsedSec > 0.35 ? loaded / elapsedSec : 0;
+              const etaSec = speedBps > 0 && remainingBytes > 0 ? Math.max(1, Math.ceil(remainingBytes / speedBps)) : null;
+              const pct = streamTotal > 0 ? Math.min(100, Math.round((loaded / streamTotal) * 100)) : null;
+              progressCb?.({ label: "Opening presentation…", pct, loadedMB, totalMB, remainingMB, etaSec });
+            }
+          }
+          body = new Uint8Array(loaded);
+          let offset = 0;
+          for (const chunk of chunks) {
+            body.set(chunk, offset);
+            offset += chunk.byteLength;
+          }
+          if (streamTotal > 0 && loaded === streamTotal && typeof caches !== "undefined") {
+            void caches.open("vellum-vault-v1").then((cache) =>
+              cache.put(cacheKey, new Response(body, { headers: { "Content-Type": "application/octet-stream" } }))
+            ).catch(() => {});
+          }
+        } else {
+          body = new Uint8Array(await res.arrayBuffer());
+        }
+      }
+
+      progressCb?.({ label: "Opening presentation…", pct: 100, loadedMB: body.byteLength / (1024 * 1024), totalMB: body.byteLength / (1024 * 1024), remainingMB: 0, etaSec: null });
+      const data = new Uint8Array(await crypto.subtle.decrypt(options(body.slice(0, 12), id), await decryptKeyPromise, body.slice(12)));
+      const split = data.indexOf(0);
+      if (split < 1 || split > 2048) throw Error();
+      const name = new TextDecoder().decode(data.slice(0, split));
+      const pdf = /\.pdf$/i.test(name);
+      if (!pdf && !/\.pptx$/i.test(name)) throw Error();
+      const input = data.subarray(split + 1);
+      const slides = pdf ? null : await slidesModPromise;
+      const unpacked = pdf ? { file: input, pages: [] } : slides.unpack(input);
+      return { name, pdf, slides, ...unpacked };
+    }
+
+    // 2. FAST PATH: Per-slide encrypted lazy loading (<0.5s cold open — zero 141 MB download!)
+    if (meta.hasManifest) {
+      const [manifestRec, orderRecord, bookmarks, notesRecord, slides] = await Promise.all([
+        read("manifest", { cacheable: true }),
+        orderPromise,
+        bookmarksPromise,
+        notesPromise,
+        slidesModPromise,
+      ]);
+      const manifest = manifestRec.data ? JSON.parse(new TextDecoder().decode(manifestRec.data)) : null;
+      if (manifest && manifest.kind === "pptx" && manifest.count > 0) {
+        const initialOrder = orderRecord.data ? JSON.parse(new TextDecoder().decode(orderRecord.data)) : null;
+        let orderQueue = Promise.resolve();
+        const saveOrder = role !== "owner" ? null : next => {
+          const pending = orderQueue.then(async () => {
+            orderRecord.tag = await write("order", encode(JSON.stringify(next)), orderRecord.tag);
+          });
+          orderQueue = pending.catch(() => {});
+          return pending;
+        };
+
+        const readPreview = async (orig) => {
+          try {
+            const rec = await read(`p${orig}`, { cacheable: true });
+            return rec.data || null;
+          } catch {
+            return null;
+          }
+        };
+
+        const source = slides.lazyViewer({
+          manifest,
+          edited,
+          read,
+          readPreview,
+          loadFull: () => loadFullFile(null),
+          write: role === "owner" ? write : null,
+          fontState,
+          saveFonts,
+          initialOrder,
+          saveOrder,
+        });
+
+        const folders = bookmarks.data ? JSON.parse(new TextDecoder().decode(bookmarks.data)) : [];
+        let queue = Promise.resolve();
+        const notes = notesRecord.data ? JSON.parse(new TextDecoder().decode(notesRecord.data)) : [];
+        let notesQueue = Promise.resolve();
+
+        return {
+          ...source, folders, notes, viewLink: resolveViewLink(),
+          saveFolders: role !== "owner" ? null : next => {
+            const pending = queue.then(async () => {
+              bookmarks.tag = await write("bookmarks", encode(JSON.stringify(next)), bookmarks.tag);
+            });
+            queue = pending.catch(() => {});
+            return pending;
+          },
+          saveNotes: role !== "owner" ? null : next => {
+            const pending = notesQueue.then(async () => {
+              notesRecord.tag = await write("notes", encode(JSON.stringify(next)), notesRecord.tag);
+            });
+            notesQueue = pending.catch(() => {});
+            return pending;
+          },
+        };
+      }
+    }
+
+    // 3. STANDARD PATH (PDFs or legacy PPTX without manifest yet)
+    const { name, pdf, slides, file, pages } = await loadFullFile(onProgress);
+    const [orderRecord, bookmarks, notesRecord] = await Promise.all([orderPromise, bookmarksPromise, notesPromise]);
     const initialOrder = orderRecord.data
       ? JSON.parse(new TextDecoder().decode(orderRecord.data))
       : null;
@@ -212,30 +432,49 @@ export async function openFile(fragment) {
       return pending;
     };
 
-    const source=pdf?await (await import("./pdf.js")).pdfSource(file,name,initialOrder,saveOrder):
-      slides.viewer({file,pages,edited,read,write:role==="owner"?write:null,name,fontState,saveFonts,initialOrder,saveOrder});
-    const bookmarks=res.headers.has("X-Bookmarks")?await read("bookmarks"):{tag:"none"};
-    const folders=bookmarks.data?JSON.parse(new TextDecoder().decode(bookmarks.data)):[];
-    let queue=Promise.resolve();
+    const source = pdf
+      ? await (await import("./pdf.js")).pdfSource(file, name, initialOrder, saveOrder)
+      : slides.viewer({ file, pages, edited, read, write: role === "owner" ? write : null, name, fontState, saveFonts, initialOrder, saveOrder });
+    const folders = bookmarks.data ? JSON.parse(new TextDecoder().decode(bookmarks.data)) : [];
+    let queue = Promise.resolve();
+    const notes = notesRecord.data ? JSON.parse(new TextDecoder().decode(notesRecord.data)) : [];
+    let notesQueue = Promise.resolve();
 
-    const notesRecord=res.headers.has("X-Notes")?await read("notes"):{tag:"none"};
-    const notes=notesRecord.data?JSON.parse(new TextDecoder().decode(notesRecord.data)):[];
-    let notesQueue=Promise.resolve();
+    // Auto-backfill per-slide encrypted previews + manifest in background for existing PPTX decks!
+    if (role === "owner" && !pdf && !meta.hasManifest && pages.length > 0) {
+      void (async () => {
+        try {
+          const info = slides.findVideoSlides(file);
+          if (pages.length !== info.count) return;
+          let cursor = 0;
+          const concurrency = 6;
+          await Promise.all(Array.from({ length: Math.min(concurrency, pages.length) }, async () => {
+            while (cursor < pages.length) {
+              const i = cursor++;
+              await write(`p${i}`, pages[i], "none").catch(() => {});
+            }
+          }));
+          const manifestObj = { kind: "pptx", name, count: info.count, ratio: info.ratio, videoSlides: info.videoSlides };
+          await write("manifest", encode(JSON.stringify(manifestObj)), "none");
+        } catch {}
+      })();
+    }
 
-    return {...source,folders,notes,viewLink:location.origin+"/coursework/view/private#view/"+id+"/"+key,
-      saveFolders:role!=="owner"?null:next=>{
-        const pending=queue.then(async()=>{
-          bookmarks.tag=await write("bookmarks",encode(JSON.stringify(next)),bookmarks.tag);
+    return {
+      ...source, folders, notes, viewLink: resolveViewLink(),
+      saveFolders: role !== "owner" ? null : next => {
+        const pending = queue.then(async () => {
+          bookmarks.tag = await write("bookmarks", encode(JSON.stringify(next)), bookmarks.tag);
         });
-        queue=pending.catch(()=>{});
+        queue = pending.catch(() => {});
         return pending;
       },
-      saveNotes:role!=="owner"?null:next=>{
-        const pending=notesQueue.then(async()=>{
-          notesRecord.tag=await write("notes",encode(JSON.stringify(next)),notesRecord.tag);
+      saveNotes: role !== "owner" ? null : next => {
+        const pending = notesQueue.then(async () => {
+          notesRecord.tag = await write("notes", encode(JSON.stringify(next)), notesRecord.tag);
         });
-        notesQueue=pending.catch(()=>{});
+        notesQueue = pending.catch(() => {});
         return pending;
-      }
+      },
     };
 }

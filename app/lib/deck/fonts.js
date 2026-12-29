@@ -1,4 +1,4 @@
-const FONTS_API = "/coursework/api/fonts";
+const FONTS_API = (process.env.NEXT_PUBLIC_BASE_PATH || "") + "/api/fonts";
 const GENERIC_FAMILIES = new Set([
   "", "sans-serif", "serif", "monospace", "cursive", "fantasy", "system-ui", "inherit", "initial",
 ]);

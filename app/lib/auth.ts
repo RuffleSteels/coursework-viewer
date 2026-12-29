@@ -5,7 +5,7 @@ import { NextAuthOptions } from "next-auth";
 import CredentialsProvider from "next-auth/providers/credentials";
 
 const isProd = process.env.NODE_ENV === "production";
-const basePath = "/coursework";
+const basePath = process.env.NEXT_PUBLIC_BASE_PATH || "";
 
 export const authOptions: NextAuthOptions = {
     useSecureCookies: isProd,
@@ -49,9 +49,9 @@ export const authOptions: NextAuthOptions = {
             try {
                 const target = new URL(url, baseUrl);
                 if (target.origin === new URL(baseUrl).origin &&
-                    (target.pathname === basePath || target.pathname.startsWith(basePath + "/"))) return target.href;
+                    (!basePath || target.pathname === basePath || target.pathname.startsWith(basePath + "/"))) return target.href;
             } catch { /* Fall back to the viewer home. */ }
-            return new URL(basePath, baseUrl).href;
+            return new URL(basePath || "/", baseUrl).href;
         },
 
         async jwt({ token, user, trigger }) {

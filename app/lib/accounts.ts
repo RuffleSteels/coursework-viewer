@@ -1,4 +1,6 @@
 import "server-only";
+import { currentLink, policy } from "./sharing";
+import { vaultExists } from "./vault-store";
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -35,6 +37,7 @@ export interface SavedUpload {
   size: number;
   createdAt: string;
   viewLink: string;
+  shareLink?: string | null;
   ownerLink?: string;
   deleteToken?: string;
   isPublic?: boolean;
@@ -381,6 +384,8 @@ export async function deleteUserAccount(userId: string, password: string): Promi
   // Delete encrypted upload library file
   await rm(libraryPath(userId), { force: true }).catch(() => {});
 
+  await rm(libraryPath("shared:"+userId), { force: true });
+
   // Remove user record
   users.splice(idx, 1);
   await writeUsers(users);
@@ -442,7 +447,43 @@ function libraryPath(userId: string) {
   return join(ACCOUNTS_DIR, `library-${safeId}.enc`);
 }
 
+export interface SharedUpload {
+  id: string;
+  title: string;
+  fragment: string;
+  openedAt: string;
+}
+
 export async function getUserUploads(userId: string): Promise<SavedUpload[]> {
+  return readLibrary<SavedUpload>(userId);
+}
+
+export async function libraryWithAccess(userId: string) {
+  const uploads = await getUserUploads(userId);
+  return Promise.all(uploads.map(async item => ({
+    ...item, shareLink: await currentLink(item.viewLink)
+  })));
+}
+
+export async function sharedUploads(userId: string) {
+  const entries = await readLibrary<SharedUpload>("shared:"+userId);
+  const visible = await Promise.all(entries.map(async item => {
+    if (!await vaultExists("file-"+item.id)) return false;
+    const rule = await policy(item.id);
+    if (!rule) return item.fragment.split("/").length === 3;
+    if (rule.mode === "locked") return item.fragment === `locked/${item.id}/${rule.wrapped}`;
+    return rule.mode === "view" && item.fragment.endsWith("/"+rule.grant);
+  }));
+  return entries.filter((_,i) => visible[i]);
+}
+
+export async function rememberShared(userId: string, item: SharedUpload) {
+  const key = "shared:"+userId;
+  const previous = await readLibrary<SharedUpload>(key);
+  await saveUserUploads(key, [item, ...previous.filter(u => u.id !== item.id)].slice(0, 100));
+}
+
+async function readLibrary<T>(userId: string): Promise<T[]> {
   try {
     const raw = await readFile(libraryPath(userId));
     if (raw.length < 29) return [];
@@ -460,7 +501,7 @@ export async function getUserUploads(userId: string): Promise<SavedUpload[]> {
   }
 }
 
-async function saveUserUploads(userId: string, uploads: SavedUpload[]) {
+async function saveUserUploads(userId: string, uploads: (SavedUpload | SharedUpload)[]) {
   await ensureDir();
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", libraryKey(userId), iv);
@@ -522,6 +563,8 @@ export async function setUploadPublic(
   const idx = uploads.findIndex((u) => u.id === uploadId);
   if (idx === -1) return null;
   const updated: SavedUpload = { ...uploads[idx], isPublic };
+  const shareLink = await currentLink(updated.viewLink);
+  if (isPublic && (!shareLink || shareLink.includes("#locked/"))) return null;
   uploads[idx] = updated;
   await saveUserUploads(userId, uploads);
 
@@ -547,14 +590,14 @@ export async function setUploadPublic(
       kind: updated.kind,
       size: updated.size,
       createdAt: updated.createdAt,
-      viewLink: updated.viewLink,
+      viewLink: shareLink!,
       authorName,
       ownerUserId: userId,
     });
   } else {
     await removePublicUploadById(updated.id);
   }
-  return updated;
+  return { ...updated, shareLink };
 }
 
 export async function removeUserUpload(userId: string, uploadId: string): Promise<SavedUpload | null> {

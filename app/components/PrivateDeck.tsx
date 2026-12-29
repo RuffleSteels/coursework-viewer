@@ -1,8 +1,13 @@
 "use client";
+import { notifyLibrary } from "@/app/lib/library-events";
 import {useEffect,useMemo,useSyncExternalStore,useState} from "react";
+import {useSession} from "next-auth/react";
 import {openFile,removeFile,unlockLockedFragment} from "@/app/lib/deck/client";
 import {SlideViewer,type BookmarkFolder} from "./SlideViewer";
-import {ShareModal} from "./ShareModal";
+import {UploadConfirmation} from "./UploadConfirmation";
+import type {SavedUpload} from "@/app/lib/accounts";
+import {ShareIcon, ShareModal} from "./ShareModal";
+import {VellumWordmark} from "./VellumMark";
 import type {TextBlock} from "@/app/lib/text-blocks";
 import "@/app/lib/deck/studio.css";
 
@@ -23,7 +28,26 @@ const subscribe=(fn:()=>void)=>{
   return ()=>window.removeEventListener("hashchange",fn);
 };
 export function PrivateDeck(){
-  const fragment=useSyncExternalStore(subscribe,()=>location.hash.slice(1),()=>"");
+  const fragment=useSyncExternalStore(subscribe,()=>location.hash.slice(1),()=>null);
+  if (fragment === null) {
+    return (
+      <div className="private-workspace">
+        <header className="editor-topbar private-bar">
+          <a className="nav-logo" href={process.env.NEXT_PUBLIC_BASE_PATH || "/"} aria-label="Vellum home"><VellumWordmark size={24} /></a>
+        </header>
+        <div className="editor-loading">
+          <div className="vault-loader" role="status" aria-live="polite">
+            <div className="vault-loader-head">
+              <span className="vault-loader-label">Opening presentation…</span>
+            </div>
+            <div className="vault-loader-track" role="progressbar">
+              <div className="vault-loader-fill is-indeterminate" />
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
   return <Opened key={fragment} fragment={fragment}/>;
 }
 
@@ -33,9 +57,10 @@ function extractVaultId(frag: string): string | null {
 }
 
 function Opened({fragment}:{fragment:string}){
+  const { status: sessionStatus } = useSession();
   const isLocked = /^locked\/[a-f0-9]{64}\/[A-Za-z0-9_-]{80,200}$/.test(fragment);
   const isViewOrLocked = /^(?:view|locked)\/[a-f0-9]{64}\//.test(fragment);
-  const basePath = process.env.NEXT_PUBLIC_BASE_PATH || "/coursework";
+  const basePath = process.env.NEXT_PUBLIC_BASE_PATH || "";
 
   const [ownerUpgradeFrag,setOwnerUpgradeFrag]=useState<string|null>(null);
   const [ownerChecked,setOwnerChecked]=useState(!isViewOrLocked);
@@ -43,38 +68,48 @@ function Opened({fragment}:{fragment:string}){
   const [lockPassword,setLockPassword]=useState("");
   const [lockError,setLockError]=useState("");
   const [unlocking,setUnlocking]=useState(false);
+  const [showDelete,setShowDelete]=useState(false);
+  const [owner,setOwner]=useState<SavedUpload>();
+  const [reader,setReader]=useState("");
   const [showShare,setShowShare]=useState(false);
   const [previewMode,setPreviewMode]=useState(false);
 
   const [deck,setDeck]=useState<Deck>();
-  const [status,message]=useState(isLocked?"":"Opening encrypted presentation…");
+  const [status,message]=useState(isLocked?"":"Opening presentation…");
+  const [loadProgress,setLoadProgress]=useState<{
+    label:string; pct:number|null; loadedMB?:number; totalMB?:number; remainingMB?:number; etaSec?:number|null;
+  }|null>(
+    isLocked ? null : { label: "Opening presentation…", pct: null }
+  );
   const [token,deletion]=useState("");
 
   // If the signed-in user owns this vault object, automatically upgrade #view or #locked to full #owner edit mode
   useEffect(()=>{
-    if(!isViewOrLocked)return;
+    if(!isViewOrLocked && !fragment.startsWith("owner/"))return;
+    if(sessionStatus !== "authenticated")return;
     const vaultId=extractVaultId(fragment);
     if(!vaultId)return;
     let cancelled=false;
-    fetch(`${basePath}/api/account/uploads`,{cache:"no-store"})
+    fetch(`${basePath}/api/account/uploads?object=${vaultId}`,{cache:"no-store"})
       .then(r=>r.ok?r.json():null)
       .then(data=>{
         if(cancelled)return;
-        const uploads:Array<{ownerLink?:string}>=Array.isArray(data?.uploads)?data.uploads:[];
-        const match=uploads.find(u=>typeof u.ownerLink==="string" && u.ownerLink.includes(`#owner/${vaultId}/`));
+        const match: SavedUpload | undefined = data?.owner;
         if(match?.ownerLink){
+          setOwner(match);
           const hashIdx=match.ownerLink.indexOf("#");
-          if(hashIdx>=0)setOwnerUpgradeFrag(match.ownerLink.slice(hashIdx+1));
-        }
+          if(isViewOrLocked && hashIdx>=0)setOwnerUpgradeFrag(match.ownerLink.slice(hashIdx+1));
+        } else if (data?.accountId && isViewOrLocked) setReader(data.accountId);
       })
       .catch(()=>{})
       .finally(()=>{
         if(!cancelled)setOwnerChecked(true);
       });
     return ()=>{cancelled=true};
-  },[fragment,isViewOrLocked,basePath]);
+  },[fragment,isViewOrLocked,basePath,sessionStatus]);
 
-  const activeFragment = !ownerChecked
+  const ownerResolved = !isViewOrLocked || sessionStatus === "unauthenticated" || ownerChecked;
+  const activeFragment = !ownerResolved
     ? ""
     : ownerUpgradeFrag
       ? ownerUpgradeFrag
@@ -88,18 +123,36 @@ function Opened({fragment}:{fragment:string}){
     queueMicrotask(()=>{
     if(closed)return;
     if(/^delete\/[a-f0-9]{64}$/.test(activeFragment)){
+      setLoadProgress(null);
       deletion(activeFragment.slice(7));message("Delete this presentation for everyone? Downloaded copies may still exist.");
     }
     else{
-      message("Opening encrypted presentation…");
-      openFile(activeFragment).then(data=>{
+      message("Opening presentation…");
+      setLoadProgress({ label: "Opening presentation…", pct: null });
+      openFile(activeFragment, fragment, (p: {label:string;pct:number|null;loadedMB?:number;totalMB?:number;remainingMB?:number;etaSec?:number|null}) => {
+        if (!closed) {
+          setLoadProgress(p);
+          message(p.pct !== null ? `${p.label} ${p.pct}%` : p.label);
+        }
+      }).then(data=>{
         if(closed){data.dispose();return}
-        loaded=data;setDeck(data);message("");
-      }).catch(()=>{if(!closed)message("Couldn’t open this presentation. Check that the link is complete and the file is still available.")});
+        loaded=data;setDeck(data);setLoadProgress(null);message("");
+        // Save only the original view link, never the unlocked key or owner fragment.
+        if (reader && activeFragment.startsWith("view/")) {
+          void fetch(`${basePath}/api/account/uploads`, {
+            method:"PUT", keepalive:true,
+            headers:{"Content-Type":"application/json","X-Share-Grant":activeFragment.split("/")[3] || ""},
+            body:JSON.stringify({accountId:reader, fragment, title:data.name}),
+          }).then(response => {
+            if (response.ok) notifyLibrary();
+            else if (!closed) message("Couldn’t save to Shared with you. Keep this link.");
+          }).catch(()=>{if(!closed)message("Couldn’t save to Shared with you. Keep this link.")});
+        }
+      }).catch(()=>{if(!closed){setLoadProgress(null);message("This link may be incomplete or no longer shared. Ask the owner for a new link.");}});
     }
     });
     return ()=>{closed=true;loaded?.dispose()};
-  },[activeFragment]);
+  },[activeFragment,reader,fragment,basePath]);
 
   const isOwner = Boolean(deck && (deck.edit || deck.saveFolders));
 
@@ -140,35 +193,39 @@ function Opened({fragment}:{fragment:string}){
     }catch{message("Download failed. Try again.")}
   }
 
-  const showPasswordGate = ownerChecked && isLocked && !ownerUpgradeFrag && !unlockedFragment;
+  const showPasswordGate = ownerResolved && isLocked && !ownerUpgradeFrag && !unlockedFragment;
 
-  return <>
-    <header className="editor-topbar private-bar"><a className="nav-logo" href="/coursework">Coursework</a>
+  return <div className="private-workspace">
+    <header className="editor-topbar private-bar">
+      <a className="nav-logo" href={basePath || "/"} aria-label="Vellum home"><VellumWordmark size={24} /></a>
       <span className="editor-title">{deck?.name}</span>
-      {deck&&<>
+      {deck&&<div className="private-bar-actions">
         <span role="status">{status}</span>
         {isOwner && (
           <button
-            className={`btn${previewMode?" btn--accent":""}`}
+            className={`btn private-preview-btn${previewMode?" btn--accent":""}`}
             onClick={()=>setPreviewMode(v=>!v)}
             title={previewMode?"Return to edit mode":"Preview as viewer"}
-            style={{display:"inline-flex",alignItems:"center",gap:"5px"}}
+            aria-label={previewMode?"Exit preview":"Preview as viewer"}
           >
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
               <circle cx="12" cy="12" r="3" />
             </svg>
-            <span>{previewMode?"Exit preview":"Preview"}</span>
+            <span className="private-preview-label">{previewMode?"Exit preview":"Preview"}</span>
           </button>
         )}
-        {isOwner&&<button className="btn" onClick={()=>setShowShare(true)}>Share</button>}
+        <button type="button" className="btn" aria-haspopup="dialog" onClick={()=>setShowShare(true)}>
+          {ShareIcon} <span>Share</span>
+        </button>
         <button className="btn" id="download" onClick={download}>Download</button>
-      </>}
+      </div>}
     </header>
     {showShare && deck && (
-      <ShareModal title={deck.name} viewLink={deck.viewLink} onClose={()=>setShowShare(false)} />
+      <ShareModal owner={owner} onChange={setOwner} title={deck.name}
+        viewLink={owner?.viewLink ?? deck.viewLink} onClose={()=>setShowShare(false)} />
     )}
-    {!fragment?<div className="editor-loading"><a href="/coursework" className="btn">Upload coursework</a></div>
+    {!fragment?<div className="editor-loading"><a href={basePath || "/"} className="btn">Upload coursework</a></div>
       :showPasswordGate?(
         <div className="auth-shell" style={{minHeight:"calc(100dvh - 56px)"}}>
           <div className="auth-card">
@@ -197,11 +254,51 @@ function Opened({fragment}:{fragment:string}){
         </div>
       )
       :viewerDeck?<SlideViewer privateDeck={viewerDeck} initialAccess presentationId="private" title={viewerDeck.name} totalPages={viewerDeck.count} aspectRatio={viewerDeck.ratio}/>
-      :<div className="editor-loading"><p role="status">{status}</p>
-      {token&&<button className="btn" onClick={async()=>{
-        if(!confirm("Permanently delete this presentation and all saved edits?"))return;
-        try{await removeFile(token);deletion("");message("Presentation deleted.")}
-        catch{message("Couldn’t delete the presentation. Try again.")}
-      }}>Delete permanently</button>}</div>}
-  </>;
+      :<div className="editor-loading">
+        {loadProgress ? (
+          <div className="vault-loader" role="status" aria-live="polite">
+            <div className="vault-loader-head">
+              <span className="vault-loader-label">{loadProgress.label}</span>
+              {loadProgress.pct !== null && (
+                <span className="vault-loader-pct">{loadProgress.pct}%</span>
+              )}
+            </div>
+            <div className="vault-loader-track" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={loadProgress.pct ?? undefined}>
+              <div
+                className={`vault-loader-fill${loadProgress.pct === null ? " is-indeterminate" : ""}`}
+                style={loadProgress.pct !== null ? { width: `${loadProgress.pct}%` } : undefined}
+              />
+            </div>
+            {loadProgress.totalMB ? (
+              <div className="vault-loader-meta-row">
+                <span className="vault-loader-meta">
+                  {loadProgress.loadedMB?.toFixed(1)} MB of {loadProgress.totalMB.toFixed(1)} MB
+                </span>
+                <span className="vault-loader-meta">
+                  {loadProgress.remainingMB && loadProgress.remainingMB > 0.05
+                    ? `${loadProgress.remainingMB.toFixed(1)} MB left${loadProgress.etaSec ? ` · ~${loadProgress.etaSec}s` : ""}`
+                    : "Finalizing…"}
+                </span>
+              </div>
+            ) : loadProgress.loadedMB ? (
+              <span className="vault-loader-meta">{loadProgress.loadedMB.toFixed(1)} MB downloaded</span>
+            ) : null}
+          </div>
+        ) : (
+          <p role="status">{status}</p>
+        )}
+        {token&&<button className="btn" aria-haspopup="dialog" onClick={()=>setShowDelete(true)}>Delete permanently</button>}
+      </div>}
+    {token && showDelete && (
+      <UploadConfirmation
+        permanent
+        onConfirm={async () => {
+          await removeFile(token);
+          deletion("");
+          message("Presentation deleted.");
+        }}
+        onClose={() => setShowDelete(false)}
+      />
+    )}
+  </div>;
 }

@@ -14,7 +14,8 @@ services:
     networks:
       - proxy-net
     environment:
-      NEXTAUTH_URL: https://raffertysmith.com/coursework/api/auth
+      NEXTAUTH_URL: https://vellum.raffertysmith.com/api/auth
+      NEXT_PUBLIC_BASE_PATH: ""
     env_file:
       - .env
 

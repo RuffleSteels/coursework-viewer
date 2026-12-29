@@ -88,10 +88,11 @@ export async function edit(pkg,n,original,name,persist,fontContext){
 
   const dlg=document.createElement("dialog");
   dlg.id="studio";
+  dlg.setAttribute("aria-label","Edit slide");
   dlg.innerHTML=
     '<div class="bar">' +
       '<div class="bar-left">' +
-        '<span class="brand">Coursework</span>' +
+        '<span class="brand"><svg width="24" height="24" viewBox="0 0 32 32" fill="none" aria-hidden="true"><polygon points="18.2,27.5 30.2,6 23.2,2.5 14.2,19.8" fill="#c8b97a"/><polygon points="18.2,27.5 14.2,19.8 16.4,27.5" fill="#9c8d55"/><polygon points="1.8,6 8.8,2.5 18.2,27.5 11.1,27.5" fill="#e8e4dc"/></svg><span>Vellum</span></span>' +
         '<span class="bar-slash">/</span>' +
         '<span id="filename"></span>' +
         '<span id="dirty-pill" class="dirty-pill" hidden>Unsaved</span>' +
@@ -125,7 +126,7 @@ export async function edit(pkg,n,original,name,persist,fontContext){
       '<span id="tip" role="status"></span>' +
       '<div class="zoom-bar">' +
         `<button type="button" id="zoom-out" class="zoom-btn" title="Zoom out">${ICONS.minus}</button>` +
-        '<input type="range" min="50" max="200" value="100" id="scale" aria-label="Zoom">' +
+        '<input type="range" min="50" max="400" value="100" id="scale" aria-label="Zoom">' +
         `<button type="button" id="zoom-in" class="zoom-btn" title="Zoom in">${ICONS.plus}</button>` +
         '<span id="zoom-val">100%</span>' +
         '<button type="button" id="zoom-fit" class="zoom-fit-btn" title="Reset zoom to 100%">Fit</button>' +
@@ -170,33 +171,28 @@ export async function edit(pkg,n,original,name,persist,fontContext){
 
   function showModal({title,message,confirmText="Confirm",cancelText="Cancel",danger=false}){
     return new Promise(resolve=>{
-      const backdrop=document.createElement("div");
-      backdrop.className="studio-modal-backdrop";
-      const box=document.createElement("div");
+      const box=document.createElement("dialog");
       box.className="studio-modal";
+      box.setAttribute("aria-labelledby","studio-question");
+      box.setAttribute("aria-describedby","studio-message");
       const h=document.createElement("h4");
+      h.id="studio-question";
       h.textContent=title;
       const p=document.createElement("p");
+      p.id="studio-message";
       p.textContent=message;
       const actions=document.createElement("div");
       actions.className="studio-modal-actions";
-      const cleanup=result=>{
-        document.removeEventListener("keydown",onKey,true);
-        backdrop.remove();
-        resolve(result);
-      };
-      const onKey=e=>{
-        if(e.key==="Escape"){e.preventDefault();e.stopPropagation();cleanup(false)}
-        else if(e.key==="Enter"){e.preventDefault();e.stopPropagation();cleanup(true)}
-      };
-      if(cancelText)makeBtn(actions,cancelText,()=>cleanup(false));
-      const okBtn=makeBtn(actions,confirmText,()=>cleanup(true),danger?"btn-danger":"btn-primary");
+      if(cancelText)makeBtn(actions,cancelText,()=>box.close("cancel"));
+      makeBtn(actions,confirmText,()=>box.close("accept"),danger?"btn-danger":"btn-primary");
       box.append(h,p,actions);
-      backdrop.append(box);
-      backdrop.onclick=e=>{if(e.target===backdrop)cleanup(false)};
-      document.addEventListener("keydown",onKey,true);
-      dlg.append(backdrop);
-      okBtn.focus();
+      box.onkeydown=event=>event.stopPropagation();
+      box.onclose=()=>{
+        box.remove();
+        resolve(box.returnValue==="accept");
+      };
+      dlg.append(box);
+      box.showModal();
     });
   }
 
@@ -449,8 +445,10 @@ export async function edit(pkg,n,original,name,persist,fontContext){
     closeFontPopover();
     const pop=document.createElement("div");
     pop.className="font-popover";
-    pop.innerHTML=`<div class="font-popover-head"><span>Pick a similar font for "${missingFamily}"</span></div><div>Loading suggestions…</div>`;
+    pop.innerHTML='<div class="font-popover-head"><span></span></div><div>Loading suggestions…</div>';
+    pop.querySelector("span").textContent=`Pick a similar font for “${missingFamily}”`;
     const closeBtn=makeBtn(pop.querySelector(".font-popover-head"),"×",closeFontPopover);
+    closeBtn.setAttribute("aria-label","Close font suggestions");
     closeBtn.style.padding="2px 8px";
     dlg.append(pop);
     fontPopover=pop;
@@ -926,7 +924,7 @@ export async function edit(pkg,n,original,name,persist,fontContext){
     // ── Insert Tab (exact PowerPoint Insert ribbon) ──
     if(activeTab==="insert"){
       const g1=document.createElement("div");g1.className="ppt-row";
-      makeBigBtn(g1,ICONS.image,"Pictures",()=>insertMedia("image/png,image/jpeg",false),"ico-blue","Insert picture (PNG / JPG)");
+      makeBigBtn(g1,ICONS.image,"Picture",()=>insertMedia("image/png,image/jpeg",false),"ico-blue","Insert picture (PNG / JPG)");
       ribbon.append(g1);
       makeSep();
       const g2=document.createElement("div");g2.className="ppt-row";
@@ -1388,21 +1386,72 @@ export async function edit(pkg,n,original,name,persist,fontContext){
     if(editingIndex>=0)await finishInlineEdit(true);
     preview=!preview;selected=-1;draw();
   };
-  const applyZoom=async pct=>{
-    if(editingIndex>=0)await finishInlineEdit(true);
-    const clamped=Math.max(50,Math.min(200,Math.round(pct)));
+  let currentZoom=100;
+  const applyZoom=(pct,anchorX,anchorY)=>{
+    const desk=$("desk");
+    const prev=currentZoom;
+    const clamped=Math.max(50,Math.min(400,Math.round(pct)));
+    if(clamped===prev)return;
+    const ratio=clamped/prev;
+    const rect=desk.getBoundingClientRect();
+    const cx=anchorX!=null?anchorX-rect.left:rect.width/2;
+    const cy=anchorY!=null?anchorY-rect.top:rect.height/2;
+    const contentX=desk.scrollLeft+cx;
+    const contentY=desk.scrollTop+cy;
+    currentZoom=clamped;
     $("scale").value=String(clamped);
     $("zoom-val").textContent=clamped+"%";
     paper.style.width=clamped+"%";
     paper.style.maxWidth=clamped>100?"none":"1120px";
+    if(clamped>100){
+      desk.scrollLeft=Math.max(0,contentX*ratio-cx);
+      desk.scrollTop=Math.max(0,contentY*ratio-cy);
+    }
   };
-  $("scale").oninput=e=>void applyZoom(Number(e.target.value));
-  $("zoom-out").onclick=()=>void applyZoom(Number($("scale").value)-10);
-  $("zoom-in").onclick=()=>void applyZoom(Number($("scale").value)+10);
-  $("zoom-fit").onclick=()=>void applyZoom(100);
+  $("scale").oninput=e=>applyZoom(Number(e.target.value));
+  $("zoom-out").onclick=()=>applyZoom(currentZoom-15);
+  $("zoom-in").onclick=()=>applyZoom(currentZoom+15);
+  $("zoom-fit").onclick=()=>applyZoom(100);
+
+  // Trackpad pinch-to-zoom (Ctrl/Cmd + wheel) & Ctrl/Cmd + scroll, matching SlideViewer
+  const deskEl=$("desk");
+  deskEl.addEventListener("wheel",e=>{
+    if(!e.ctrlKey&&!e.metaKey)return;
+    e.preventDefault();
+    const factor=Math.exp(-e.deltaY*0.008);
+    applyZoom(currentZoom*factor,e.clientX,e.clientY);
+  },{passive:false});
+
+  // Mobile two-finger pinch-to-zoom on #desk
+  let pinchStartDist=0,pinchStartZoom=100;
+  deskEl.addEventListener("touchstart",e=>{
+    if(e.touches.length===2){
+      const dx=e.touches[0].clientX-e.touches[1].clientX;
+      const dy=e.touches[0].clientY-e.touches[1].clientY;
+      pinchStartDist=Math.hypot(dx,dy)||1;
+      pinchStartZoom=currentZoom;
+    }
+  },{passive:true});
+  deskEl.addEventListener("touchmove",e=>{
+    if(e.touches.length===2&&pinchStartDist>0){
+      e.preventDefault();
+      const dx=e.touches[0].clientX-e.touches[1].clientX;
+      const dy=e.touches[0].clientY-e.touches[1].clientY;
+      const dist=Math.hypot(dx,dy);
+      const midX=(e.touches[0].clientX+e.touches[1].clientX)/2;
+      const midY=(e.touches[0].clientY+e.touches[1].clientY)/2;
+      applyZoom(pinchStartZoom*(dist/pinchStartDist),midX,midY);
+    }
+  },{passive:false});
+  deskEl.addEventListener("touchend",e=>{
+    if(e.touches.length<2)pinchStartDist=0;
+  },{passive:true});
 
   dlg.onkeydown=async e=>{
     if(busy||editingIndex>=0||/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)||e.target.isContentEditable)return;
+    if((e.ctrlKey||e.metaKey)&&e.key==="0"){e.preventDefault();applyZoom(100);return}
+    if((e.ctrlKey||e.metaKey)&&(e.key==="="||e.key==="+")){e.preventDefault();applyZoom(currentZoom+15);return}
+    if((e.ctrlKey||e.metaKey)&&e.key==="-"){e.preventDefault();applyZoom(currentZoom-15);return}
     if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="z"){e.preventDefault();history(!e.shiftKey);return}
     if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="y"){e.preventDefault();history(false);return}
     if(e.key==="Escape"&&selected>=0){selected=-1;renderRibbon();return}
@@ -1425,11 +1474,18 @@ export async function edit(pkg,n,original,name,persist,fontContext){
     }
   };
 
+  const protectDraft=event=>{
+    if(stack.length||editingIndex>=0){
+      event.preventDefault();
+      event.returnValue=true;
+    }
+  };
+  window.addEventListener("beforeunload",protectDraft);
   document.body.append(dlg);dlg.showModal();draw();
   return new Promise(resolve=>{
     async function finish(save){
       if(busy)return;
-      if(editingIndex>=0)await finishInlineEdit(save);
+      if(editingIndex>=0)await finishInlineEdit(true);
       if(!save&&stack.length){
         const discardOk=await showModal({
           title:"Discard unsaved changes?",
@@ -1453,6 +1509,7 @@ export async function edit(pkg,n,original,name,persist,fontContext){
         }
         catch(error){busy=false;dlg.classList.remove("busy");note(error.message);return}
       }
+      window.removeEventListener("beforeunload",protectDraft);
       closed=true;closeFontPopover();clear();unwatch();deck.destroy();dlg.close();dlg.remove();resolve(changed);
     }
     $("save").onclick=()=>finish(true);

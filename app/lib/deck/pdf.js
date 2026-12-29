@@ -1,6 +1,6 @@
 export async function pdfSource(file,name,initialOrder,saveOrder){
   const pdf=await import("pdfjs-dist");
-  const assets="/coursework/engines/";
+  const assets=(process.env.NEXT_PUBLIC_BASE_PATH || "")+"/engines/";
   pdf.GlobalWorkerOptions.workerSrc=assets+"pdf.worker.min.mjs";
   const task=pdf.getDocument({data:file.slice(),standardFontDataUrl:assets+"standard_fonts/",
     cMapUrl:assets+"cmaps/",cMapPacked:true,wasmUrl:assets+"wasm/",isEvalSupported:false});

@@ -3,10 +3,10 @@ import "./globals.css";
 import { Providers } from "./components/Providers";
 
 export const metadata: Metadata = {
-  title: "Coursework",
+  title: "Vellum",
   description: "End-to-end encrypted presentations with live slide editing, fonts, bookmarks, and video",
   icons: {
-    icon: "/coursework/favicon.ico",
+    icon: `${process.env.NEXT_PUBLIC_BASE_PATH || ""}/icon.svg`,
   },
 };
 

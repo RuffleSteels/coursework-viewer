@@ -3,7 +3,7 @@
 import { SessionProvider } from "next-auth/react";
 
 
-const basePath = "/coursework";
+const basePath = process.env.NEXT_PUBLIC_BASE_PATH || "";
 
 export function Providers({ children }: { children: React.ReactNode }) {
   return (

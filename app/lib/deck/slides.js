@@ -54,6 +54,109 @@ function merge(pkg,patch){
   }
 }
 
+export function findVideoSlides(file){
+  const pkg=new Package(file);
+  const out=[];
+  const dec=new TextDecoder();
+  for(let i=0;i<pkg.slides.length;i++){
+    const relPath=pkg.slides[i].replace(/([^/]+)$/,"_rels/$1.rels");
+    const raw=pkg.files[relPath];
+    if(raw && /\.(mp4|mov|webm|m4v|wmv|avi)["']/i.test(dec.decode(raw)))out.push(i);
+  }
+  return {count:pkg.slides.length,ratio:pkg.w/pkg.h,videoSlides:out};
+}
+
+export function lazyViewer({manifest,edited,read,readPreview,loadFull,write,fontState,saveFonts,initialOrder,saveOrder}){
+  const {name,count,ratio,videoSlides=[]}=manifest;
+  const videoSet=new Set(videoSlides);
+  const patches=new Map();
+  const previewCache=new Map();
+  let slideOrder=Array.isArray(initialOrder)&&initialOrder.length===count
+    ? [...initialOrder]
+    : Array.from({length:count},(_,i)=>i);
+  const mapIndex=n=>slideOrder[n]??n;
+  let fullViewerPromise=null;
+
+  function ensureFull(){
+    if(!fullViewerPromise){
+      fullViewerPromise=loadFull().then(({file,pages})=>
+        viewer({file,pages,edited,read,write,name,fontState,saveFonts,initialOrder:slideOrder,saveOrder})
+      );
+    }
+    return fullViewerPromise;
+  }
+
+  async function loadPatch(n){
+    if(!patches.has(n)){
+      const result=await read(n);
+      patches.set(n,{tag:result.tag,files:result.data?unzipSync(result.data):{}});
+    }
+    return patches.get(n);
+  }
+
+  return {
+    name,count,ratio,
+    dispose(){
+      patches.clear();
+      previewCache.clear();
+      if(fullViewerPromise)void fullViewerPromise.then(v=>v.dispose()).catch(()=>{});
+    },
+    reorder:saveOrder?async nextZeroBased=>{
+      const mapped=nextZeroBased.map(pos=>slideOrder[pos]);
+      await saveOrder(mapped);
+      slideOrder=mapped;
+      if(fullViewerPromise){
+        const v=await fullViewerPromise;
+        if(v.reorder)await v.reorder(nextZeroBased);
+      }
+    }:null,
+    async download(){
+      const v=await ensureFull();
+      return v.download();
+    },
+    async videos(n,host){
+      const orig=mapIndex(n);
+      if(!videoSet.has(orig)&&!edited.has(orig))return ()=>{};
+      const v=await ensureFull();
+      return v.videos(n,host);
+    },
+    async paint(n,canvas,small){
+      const orig=mapIndex(n);
+      canvas.width=small?320:1600;
+      canvas.height=Math.round(canvas.width/ratio);
+      if(edited.has(orig)){
+        const patch=await loadPatch(orig);
+        if(patch.files[PREVIEW_KEY]){
+          const image=await createImageBitmap(new Blob([patch.files[PREVIEW_KEY]]));
+          canvas.getContext("2d").drawImage(image,0,0,canvas.width,canvas.height);
+          image.close();
+          return;
+        }
+      }
+      let bytes=previewCache.get(orig);
+      if(!bytes){
+        bytes=await readPreview(orig);
+        if(bytes)previewCache.set(orig,bytes);
+      }
+      if(bytes){
+        const image=await createImageBitmap(new Blob([bytes]));
+        canvas.getContext("2d").drawImage(image,0,0,canvas.width,canvas.height);
+        image.close();
+        return;
+      }
+      const v=await ensureFull();
+      return v.paint(n,canvas,small);
+    },
+    edit:write?async(n,canvas)=>{
+      const v=await ensureFull();
+      const orig=mapIndex(n);
+      const changed=await v.edit(n,canvas);
+      if(changed)patches.delete(orig);
+      return changed;
+    }:null
+  };
+}
+
 export function viewer({file,pages,edited,read,write,name,fontState,saveFonts,initialOrder,saveOrder}){
   const source=new Package(file);
   const count=source.slides.length;

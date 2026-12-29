@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { signOut, useSession } from "next-auth/react";
+import { VellumWordmark } from "./VellumMark";
 
 interface ProfileData {
   id: string;
@@ -15,7 +16,7 @@ interface ProfileData {
 }
 
 export default function AccountSettings({ initialProfile }: { initialProfile: ProfileData }) {
-  const basePath = process.env.NEXT_PUBLIC_BASE_PATH || "/coursework";
+  const basePath = process.env.NEXT_PUBLIC_BASE_PATH || "";
   const { update } = useSession();
 
   const [profile, setProfile] = useState<ProfileData>(initialProfile);
@@ -44,6 +45,20 @@ export default function AccountSettings({ initialProfile }: { initialProfile: Pr
 
   const emailChanged = email.trim().toLowerCase() !== (profile.email || "").toLowerCase();
 
+  const busy = savingProfile || sendingEmailCode || savingPw || deleting;
+  const changed = emailChanged || username !== profile.username || displayName !== profile.displayName;
+
+  function resetProfile() {
+    setUsername(profile.username);
+    setDisplayName(profile.displayName);
+    setEmail(profile.email);
+    setEmailCode("");
+    setEmailCodeSent(false);
+    setEmailDevCode("");
+    setProfileErr("");
+    setProfileMsg("");
+  }
+
   async function sendEmailChangeCode() {
     setProfileErr("");
     setProfileMsg("");
@@ -52,6 +67,7 @@ export default function AccountSettings({ initialProfile }: { initialProfile: Pr
     try {
       const res = await fetch(`${basePath}/api/auth/verify-code`, {
         method: "POST",
+        signal: AbortSignal.timeout(20000),
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ purpose: "email-change", email: email.trim() }),
       });
@@ -60,6 +76,11 @@ export default function AccountSettings({ initialProfile }: { initialProfile: Pr
         setProfileErr(data.error || "Could not send verification code.");
         return;
       }
+      if (!data.delivered && !data.devCode) {
+        setProfileErr("We couldn’t send the code. Check the address and try again.");
+        return;
+      }
+      setEmailCode("");
       setEmailCodeSent(true);
       if (data.devCode) setEmailDevCode(data.devCode);
       setProfileMsg(
@@ -79,7 +100,16 @@ export default function AccountSettings({ initialProfile }: { initialProfile: Pr
     setProfileErr("");
     setProfileMsg("");
 
-    if (emailChanged && email.trim() && !emailCodeSent) {
+    if (!changed || busy) return;
+    if (!username.trim() || !displayName.trim()) {
+      setProfileErr("Enter both a username and a display name.");
+      return;
+    }
+    if (emailChanged && !email.trim()) {
+      setProfileErr("Enter a replacement email or cancel to keep your current address.");
+      return;
+    }
+    if (emailChanged && !emailCodeSent) {
       await sendEmailChangeCode();
       return;
     }
@@ -88,6 +118,7 @@ export default function AccountSettings({ initialProfile }: { initialProfile: Pr
     try {
       const res = await fetch(`${basePath}/api/account/profile`, {
         method: "PATCH",
+        signal: AbortSignal.timeout(20000),
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "profile",
@@ -101,18 +132,26 @@ export default function AccountSettings({ initialProfile }: { initialProfile: Pr
         setProfileErr(data.error || "Could not save profile.");
         return;
       }
+      if (typeof data.username !== "string" || typeof data.displayName !== "string" ||
+          typeof data.email !== "string" || data.email.toLowerCase() !== email.trim().toLowerCase()) {
+        setProfileErr("Couldn’t confirm your changes. Reload to check your saved profile.");
+        return;
+      }
+      setUsername(data.username);
+      setDisplayName(data.displayName);
+      setEmail(data.email);
       setProfile((prev) => ({
         ...prev,
         username: data.username,
         displayName: data.displayName,
-        email: data.email || prev.email,
+        email: data.email,
         emailVerified: data.emailVerified ?? prev.emailVerified,
       }));
       setEmailCode("");
       setEmailCodeSent(false);
       setEmailDevCode("");
       setProfileMsg("Profile updated.");
-      await update();
+      await update().catch(() => setProfileMsg("Profile saved. Reload to refresh your account name."));
     } catch {
       setProfileErr("Could not save profile.");
     } finally {
@@ -136,6 +175,7 @@ export default function AccountSettings({ initialProfile }: { initialProfile: Pr
     try {
       const res = await fetch(`${basePath}/api/account/profile`, {
         method: "PATCH",
+        signal: AbortSignal.timeout(20000),
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "password",
@@ -191,10 +231,16 @@ export default function AccountSettings({ initialProfile }: { initialProfile: Pr
       <header className="home-nav">
         <div className="home-nav-inner">
           <div className="home-nav-brand">
-            <Link href="/" className="nav-logo">Coursework</Link>
+            <Link href="/" className="nav-logo" aria-label="Vellum home"><VellumWordmark size={28} /></Link>
           </div>
           <div className="home-nav-actions">
-            <Link href="/" className="btn btn--ghost">← Back to uploads</Link>
+            <Link href="/#library" className="btn btn--ghost">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <line x1="19" y1="12" x2="5" y2="12" />
+                <polyline points="12 19 5 12 12 5" />
+              </svg>
+              <span>Back to uploads</span>
+            </Link>
             <button type="button" className="btn btn--ghost" onClick={() => signOut({ callbackUrl: basePath })}>
               Sign out
             </button>
@@ -202,39 +248,25 @@ export default function AccountSettings({ initialProfile }: { initialProfile: Pr
         </div>
       </header>
 
-      <main className="home-container" style={{ maxWidth: "740px", paddingTop: "32px", paddingBottom: "64px" }}>
-        <div style={{ marginBottom: "28px" }}>
-          <h1 style={{ fontFamily: "var(--font-serif)", fontSize: "38px", fontWeight: 800, lineHeight: 1.05, marginBottom: "6px" }}>
-            Account settings
-          </h1>
-          <p style={{ color: "var(--text-muted)", fontSize: "13px" }}>
-            Signed in as <strong>@{profile.username}</strong> · {profile.uploadCount} saved upload{profile.uploadCount === 1 ? "" : "s"}
-          </p>
-        </div>
+      <main className="account-settings">
+        <header>
+          <h1>Account settings</h1>
+          <p>@{profile.username} · {profile.uploadCount} saved upload{profile.uploadCount === 1 ? "" : "s"}</p>
+        </header>
 
-        {/* Profile Section */}
-        <section
-          style={{
-            background: "var(--surface)",
-            border: "1px solid var(--border)",
-            borderRadius: "10px",
-            padding: "22px",
-            marginBottom: "20px",
-          }}
-        >
-          <h2 style={{ fontFamily: "var(--font-serif)", fontSize: "24px", fontWeight: 700, marginBottom: "4px" }}>
-            Profile
-          </h2>
-          <p style={{ color: "var(--text-muted)", fontSize: "12.5px", marginBottom: "18px" }}>
-            Update your username, display name, or recovery email address.
+        <section>
+          <h2>Profile</h2>
+          <p>
+            Your display name appears on public uploads. Your recovery email is used for password resets.
           </p>
 
-          <form onSubmit={handleSaveProfile} style={{ display: "grid", gap: "14px" }}>
+          <form onChange={() => { setProfileMsg(""); setProfileErr(""); }} onSubmit={handleSaveProfile}>
             <label className="auth-field">
               <span>Username</span>
-              <input
+              <input disabled={busy}
                 type="text"
                 className="title-field"
+                minLength={3} maxLength={32} autoComplete="username"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 required
@@ -242,9 +274,10 @@ export default function AccountSettings({ initialProfile }: { initialProfile: Pr
             </label>
             <label className="auth-field">
               <span>Display name</span>
-              <input
+              <input disabled={busy}
                 type="text"
                 className="title-field"
+                maxLength={64} dir="auto"
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
                 required
@@ -252,14 +285,14 @@ export default function AccountSettings({ initialProfile }: { initialProfile: Pr
             </label>
             <label className="auth-field">
               <span>
-                Email{" "}
+                Recovery email{" "}
                 {profile.email && !emailChanged && (
-                  <small style={{ color: profile.emailVerified ? "var(--accent)" : "var(--text-muted)" }}>
-                    ({profile.emailVerified ? "verified" : "unverified"})
+                  <small data-verified={profile.emailVerified}>
+                    {profile.emailVerified ? "Verified" : "Unverified"}
                   </small>
                 )}
               </span>
-              <input
+              <input disabled={busy}
                 type="email"
                 className="title-field"
                 value={email}
@@ -269,17 +302,17 @@ export default function AccountSettings({ initialProfile }: { initialProfile: Pr
                   setEmailCode("");
                   setEmailDevCode("");
                 }}
-                placeholder="you@example.com (used for password resets)"
+                placeholder="you@example.com" autoComplete="email"
               />
             </label>
 
             {emailChanged && emailCodeSent && (
               <label className="auth-field">
                 <span>6-digit verification code for {email.trim()}</span>
-                <input
+                <input disabled={busy}
                   type="text"
                   inputMode="numeric"
-                  maxLength={6}
+                  maxLength={6} minLength={6} autoComplete="one-time-code"
                   className="title-field"
                   value={emailCode}
                   onChange={(e) => setEmailCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
@@ -306,44 +339,47 @@ export default function AccountSettings({ initialProfile }: { initialProfile: Pr
               </div>
             )}
 
-            {profileMsg && <p style={{ fontSize: "12.5px", color: "var(--accent)", margin: 0 }}>{profileMsg}</p>}
-            {profileErr && <p className="upload-error" style={{ margin: 0 }}>{profileErr}</p>}
+            {emailChanged && emailCodeSent && (
+              <button className="btn" type="button" disabled={busy} onClick={sendEmailChangeCode}>
+                Resend code
+              </button>
+            )}
+            {profileMsg && <p role="status">{profileMsg}</p>}
+            {profileErr && <p role="alert" className="upload-error" style={{ margin: 0 }}>{profileErr}</p>}
 
             <div>
-              <button type="submit" className="btn btn--accent" disabled={savingProfile || sendingEmailCode}>
+              <button type="submit" className="btn btn--accent" disabled={busy || !changed}>
                 {sendingEmailCode
-                  ? "Sending code..."
+                  ? "Sending code…"
                   : savingProfile
-                    ? "Saving..."
+                    ? "Saving…"
                     : emailChanged && email.trim() && !emailCodeSent
                       ? "Verify new email"
                       : "Save profile"}
               </button>
+              {changed && <button type="button" className="btn btn--ghost" disabled={busy} onClick={resetProfile}>Cancel</button>}
             </div>
           </form>
         </section>
 
-        {/* Change Password Section */}
-        <section
-          style={{
-            background: "var(--surface)",
-            border: "1px solid var(--border)",
-            borderRadius: "10px",
-            padding: "22px",
-            marginBottom: "20px",
-          }}
-        >
-          <h2 style={{ fontFamily: "var(--font-serif)", fontSize: "24px", fontWeight: 700, marginBottom: "4px" }}>
-            Change password
-          </h2>
-          <p style={{ color: "var(--text-muted)", fontSize: "12.5px", marginBottom: "18px" }}>
+        <details onToggle={(event) => {
+          if (!event.currentTarget.open) {
+            setCurrentPassword("");
+            setNewPassword("");
+            setConfirmPassword("");
+            setPwErr("");
+            setPwMsg("");
+          }
+        }}>
+          <summary onClick={(event) => { if (busy) event.preventDefault(); }}>Change password</summary>
+          <p>
             Use at least 8 characters.
           </p>
 
-          <form onSubmit={handleChangePassword} style={{ display: "grid", gap: "14px" }}>
+          <form onSubmit={handleChangePassword} onChange={() => { setPwMsg(""); setPwErr(""); }}>
             <label className="auth-field">
               <span>Current password</span>
-              <input
+              <input disabled={busy}
                 type="password"
                 className="title-field"
                 value={currentPassword}
@@ -354,7 +390,7 @@ export default function AccountSettings({ initialProfile }: { initialProfile: Pr
             </label>
             <label className="auth-field">
               <span>New password</span>
-              <input
+              <input disabled={busy}
                 type="password"
                 className="title-field"
                 value={newPassword}
@@ -365,7 +401,7 @@ export default function AccountSettings({ initialProfile }: { initialProfile: Pr
             </label>
             <label className="auth-field">
               <span>Confirm new password</span>
-              <input
+              <input disabled={busy}
                 type="password"
                 className="title-field"
                 value={confirmPassword}
@@ -375,37 +411,33 @@ export default function AccountSettings({ initialProfile }: { initialProfile: Pr
               />
             </label>
 
-            {pwMsg && <p style={{ fontSize: "12.5px", color: "var(--accent)", margin: 0 }}>{pwMsg}</p>}
-            {pwErr && <p className="upload-error" style={{ margin: 0 }}>{pwErr}</p>}
+            {pwMsg && <p role="status">{pwMsg}</p>}
+            {pwErr && <p role="alert" className="upload-error" style={{ margin: 0 }}>{pwErr}</p>}
 
             <div>
-              <button type="submit" className="btn btn--accent" disabled={savingPw}>
-                {savingPw ? "Updating..." : "Update password"}
+              <button type="submit" className="btn btn--accent" disabled={busy}>
+                {savingPw ? "Updating…" : "Update password"}
               </button>
             </div>
           </form>
-        </section>
+        </details>
 
-        {/* Danger Zone: Delete Account */}
-        <section
-          style={{
-            background: "rgba(192, 57, 43, 0.06)",
-            border: "1px solid rgba(192, 57, 43, 0.35)",
-            borderRadius: "10px",
-            padding: "22px",
-          }}
-        >
-          <h2 style={{ fontFamily: "var(--font-serif)", fontSize: "24px", fontWeight: 700, color: "#f4a2a2", marginBottom: "4px" }}>
-            Delete account
-          </h2>
-          <p style={{ color: "var(--text-muted)", fontSize: "12.5px", marginBottom: "18px" }}>
-            Permanently deletes your account, your saved upload library, and any listings you published to Public uploads. This cannot be undone.
+        <details className="account-delete" onToggle={(event) => {
+          if (!event.currentTarget.open) {
+            setDeletePassword("");
+            setDeleteConfirm("");
+            setDeleteErr("");
+          }
+        }}>
+          <summary onClick={(event) => { if (busy) event.preventDefault(); }}>Delete account</summary>
+          <p>
+            Permanently deletes your account, your saved upload library, and any listings you published to Public uploads. Shared links may still work. Delete individual files from your uploads first to revoke access. Account deletion cannot be undone.
           </p>
 
-          <form onSubmit={handleDeleteAccount} style={{ display: "grid", gap: "14px" }}>
+          <form onSubmit={handleDeleteAccount} onChange={() => setDeleteErr("")}>
             <label className="auth-field">
               <span>Confirm your password</span>
-              <input
+              <input disabled={busy}
                 type="password"
                 className="title-field"
                 value={deletePassword}
@@ -416,7 +448,7 @@ export default function AccountSettings({ initialProfile }: { initialProfile: Pr
             </label>
             <label className="auth-field">
               <span>Type DELETE to confirm</span>
-              <input
+              <input disabled={busy}
                 type="text"
                 className="title-field"
                 value={deleteConfirm}
@@ -426,15 +458,15 @@ export default function AccountSettings({ initialProfile }: { initialProfile: Pr
               />
             </label>
 
-            {deleteErr && <p className="upload-error" style={{ margin: 0 }}>{deleteErr}</p>}
+            {deleteErr && <p role="alert" className="upload-error" style={{ margin: 0 }}>{deleteErr}</p>}
 
             <div>
-              <button type="submit" className="btn btn--danger-subtle" disabled={deleting}>
-                {deleting ? "Deleting account..." : "Delete account permanently"}
+              <button type="submit" className="btn btn--danger-subtle" disabled={busy}>
+                {deleting ? "Deleting account…" : "Delete account permanently"}
               </button>
             </div>
           </form>
-        </section>
+        </details>
       </main>
     </div>
   );

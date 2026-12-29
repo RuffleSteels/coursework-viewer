@@ -1,6 +1,8 @@
 "use client";
 import { useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { UploadConfirmation } from "./UploadConfirmation";
+import { ShareIcon } from "./ShareModal";
 import { inspectPptxFonts, upload } from "@/app/lib/deck/client";
 import { bytesToBase64 } from "@/app/lib/deck/fonts";
 import type { SavedUpload } from "@/app/lib/accounts";
@@ -10,11 +12,11 @@ interface MissingFont {
   suggestions: string[];
 }
 
-export type UploadStage = "idle" | "fonts" | "uploading" | "done";
-
 interface UploadZoneProps {
-  isSignedIn?: boolean;
-  onStageChange?: (stage: UploadStage) => void;
+  accountId?: string;
+  displayName?: string;
+  uploads: SavedUpload[];
+  onShare: (title: string, viewLink: string) => void;
   onUploaded?: (saved: SavedUpload) => void;
   onPublished?: () => void;
 }
@@ -29,19 +31,24 @@ function stripExt(name: string) {
   return name.replace(/\.(pptx|pdf)$/i, "");
 }
 
-export function UploadZone({ isSignedIn = false, onStageChange, onUploaded, onPublished }: UploadZoneProps) {
-  const router = useRouter();
-  const basePath = process.env.NEXT_PUBLIC_BASE_PATH || "/coursework";
+export function accessLabel(item: SavedUpload) {
+  if (item.isPublic) return "Public";
+  if (item.shareLink === null) return "Private · Only you";
+  return item.shareLink?.includes("#locked/") ? "Password protected" : "Unlisted · Anyone with the link";
+}
+
+export function UploadZone({ accountId, displayName, uploads, onShare, onUploaded, onPublished }: UploadZoneProps) {
+  const basePath = process.env.NEXT_PUBLIC_BASE_PATH || "";
   const input = useRef<HTMLInputElement>(null);
 
   const [file, select] = useState<File>();
   const [title, setTitle] = useState("");
+  const [confirmPublish, setConfirmPublish] = useState(false);
   const [publishPublic, setPublishPublic] = useState(false);
   const [drag, dragging] = useState(false);
   const [progress, setProgress] = useState("");
   const [error, setError] = useState("");
-  const [copied, copy] = useState("");
-  const [savedToAccount, setSavedToAccount] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
   const [links, setLinks] = useState<Awaited<ReturnType<typeof upload>>>();
 
   const [missingFonts, setMissingFonts] = useState<MissingFont[] | null>(null);
@@ -49,26 +56,30 @@ export function UploadZone({ isSignedIn = false, onStageChange, onUploaded, onPu
   const [uploadedFonts, setUploadedFonts] = useState<Record<string, { name: string; b64: string }>>({});
   const [ignoredFonts, setIgnoredFonts] = useState<Set<string>>(new Set());
 
-  function notifyStage(stage: UploadStage) {
-    onStageChange?.(stage);
-  }
-
   function resetAll() {
+    setSaveFailed(false);
     setLinks(undefined);
     select(undefined);
     setTitle("");
     setPublishPublic(false);
-    copy("");
-    setSavedToAccount(false);
     setMissingFonts(null);
     setResolvedCount(0);
     setUploadedFonts({});
     setIgnoredFonts(new Set());
     setError("");
-    notifyStage("idle");
   }
 
   function handleSelectFile(f?: File) {
+    if (input.current) input.current.value = "";
+    if (f) {
+      const pptx = /\.pptx$/i.test(f.name);
+      if (!pptx && !/\.pdf$/i.test(f.name)) return setError("Choose a PDF or PowerPoint (.pptx) file.");
+      if (!f.size) return setError("That file is empty. Choose a different file.");
+      if (f.size > (pptx ? 1024 : 240) * 1024 * 1024) {
+        return setError(pptx ? "Choose a PowerPoint up to 1 GB." : "Choose a PDF up to 240 MB.");
+      }
+    }
+    setPublishPublic(false);
     select(f);
     setTitle(f ? stripExt(f.name) : "");
     setMissingFonts(null);
@@ -76,22 +87,26 @@ export function UploadZone({ isSignedIn = false, onStageChange, onUploaded, onPu
     setUploadedFonts({});
     setIgnoredFonts(new Set());
     setError("");
-    notifyStage("idle");
   }
 
-  async function saveToLibraryIfSignedIn(
+  async function saveToLibrary(
     uploadedFile: File,
     customTitle: string,
     res: Awaited<ReturnType<typeof upload>>
   ) {
-    if (!isSignedIn && !publishPublic) return;
+    if (!accountId) {
+      return;
+    }
+    setLinks(res);
     setProgress(publishPublic ? "Publishing..." : "Saving...");
     const deleteToken = res.remove.includes("#delete/") ? res.remove.split("#delete/")[1] : undefined;
     try {
       const apiRes = await fetch(`${basePath}/api/account/uploads`, {
         method: "POST",
+        signal: AbortSignal.timeout(20000),
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          accountId,
           title: customTitle.trim() || stripExt(uploadedFile.name),
           fileName: uploadedFile.name,
           kind: /\.pdf$/i.test(uploadedFile.name) ? "pdf" : "pptx",
@@ -102,14 +117,25 @@ export function UploadZone({ isSignedIn = false, onStageChange, onUploaded, onPu
           isPublic: publishPublic,
         }),
       });
-      if (apiRes.ok) {
-        const data = await apiRes.json();
-        if (isSignedIn) setSavedToAccount(true);
-        if (data.upload) onUploaded?.(data.upload);
-        if (publishPublic) onPublished?.();
+      if (apiRes.status === 410) {
+        setLinks(undefined);
+        setSaveFailed(false);
+        setError("This upload expired. Please upload the file again.");
+        return;
       }
+      if (!apiRes.ok) throw new Error();
+      const data = await apiRes.json();
+      if (!data.upload?.id) throw new Error();
+      if (publishPublic && !data.upload.isPublic) setError("Publication unconfirmed. Check visibility in your uploads.");
+      setPublishPublic(!!data.upload.isPublic);
+      setTitle(data.upload.title);
+      onUploaded?.(data.upload);
+      if (data.upload.isPublic) onPublished?.();
+      setSaveFailed(false);
     } catch {
-      // Non-fatal
+      setSaveFailed(true);
+    } finally {
+      setProgress("");
     }
   }
 
@@ -117,7 +143,6 @@ export function UploadZone({ isSignedIn = false, onStageChange, onUploaded, onPu
     if (!file || progress) return;
     setError("");
     setProgress("Encrypting...");
-    notifyStage("uploading");
     try {
       const uploaded: Record<string, string> = {};
       for (const [family, entry] of Object.entries(uploadedFonts)) uploaded[family] = entry.b64;
@@ -126,14 +151,11 @@ export function UploadZone({ isSignedIn = false, onStageChange, onUploaded, onPu
         Object.keys(uploaded).length || ignoredSet.size
           ? { uploaded, mapped: {}, ignored: Array.from(ignoredSet) }
           : undefined;
-      const res = await upload(file, setProgress, fontBundle);
-      await saveToLibraryIfSignedIn(file, title, res);
+      const res = await upload(file, setProgress, fontBundle, accountId);
+      await saveToLibrary(file, title, res);
       setMissingFonts(null);
-      setLinks(res);
-      notifyStage("done");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Upload failed");
-      notifyStage(missingFonts ? "fonts" : "idle");
     } finally {
       setProgress("");
     }
@@ -160,109 +182,65 @@ export function UploadZone({ isSignedIn = false, onStageChange, onUploaded, onPu
     }
   }
 
-  async function copyText(key: string, value: string) {
-    try {
-      await navigator.clipboard.writeText(value);
-      copy(key);
-      setTimeout(() => copy((cur) => (cur === key ? "" : cur)), 2000);
-    } catch {
-      document.getElementById(key)?.focus();
-    }
+  const slidesHelp = (
+    <details className="studio-tip">
+      <summary>Using Google Slides?</summary>
+      <p>Go to <strong>File → Download → Microsoft PowerPoint (.pptx)</strong>, then upload that file here.</p>
+    </details>
+  );
+
+  if (!accountId) {
+    return (
+      <div className="studio-picker">
+        <div className="studio-signin">
+          <Link className="btn btn--accent btn--lg" href="/auth/signin">Sign in to upload</Link>
+          <span className="studio-limits">PPTX up to 1 GB · PDF up to 240 MB</span>
+        </div>
+        {slidesHelp}
+      </div>
+    );
   }
 
-  function handleSaveViaNewAccount() {
-    if (!links || !file) return;
-    const deleteToken = links.remove.includes("#delete/") ? links.remove.split("#delete/")[1] : undefined;
-    try {
-      sessionStorage.setItem(
-        "cw_pending_upload",
-        JSON.stringify({
-          title: title.trim() || stripExt(file.name),
-          fileName: file.name,
-          kind: /\.pdf$/i.test(file.name) ? "pdf" : "pptx",
-          size: file.size,
-          viewLink: links.view,
-          ownerLink: links.owner,
-          deleteToken,
-        })
-      );
-    } catch {
-      // Ignore storage errors
-    }
-    router.push("/auth/signin?mode=signup");
+  if (links && file && (saveFailed || progress)) {
+    return (
+      <div className="studio-card">
+        {!progress && <p role="alert">Save unconfirmed. Retry within an hour or check your uploads before starting again.</p>}
+        <div className="receipt-primary-actions">
+          <button type="button" className="btn btn--accent" disabled={!!progress}
+            onClick={() => void saveToLibrary(file, title, links)}>
+            {progress || "Retry save"}
+          </button>
+          <button type="button" className="btn btn--ghost" disabled={!!progress} onClick={resetAll}>Start over</button>
+        </div>
+      </div>
+    );
   }
 
-  if (links) {
+  const saved = uploads.find(u => u.viewLink === links?.view);
+  if (links && saved) {
     return (
       <div className="studio-card studio-receipt">
-        <div className="receipt-header">
-          <div className="receipt-check" aria-hidden="true">✓</div>
+        <div className="receipt-header" role="status">
+          <span className="receipt-check" aria-hidden="true">✓</span>
           <div>
-            <h2>{savedToAccount ? "Saved to your account" : "Uploaded"}</h2>
-            <p className="receipt-sub">
-              {savedToAccount
-                ? "Share the view link with readers. You can reopen or edit this file anytime below."
-                : "Copy these links now. They cannot be recovered if lost."}
-            </p>
+            <h2>Saved to your uploads</h2>
+            <p className="receipt-sub">{accessLabel(saved)}</p>
           </div>
         </div>
-
+        {error && <p role="alert">{error}</p>}
         <div className="receipt-primary-actions">
           <a className="btn btn--accent btn--lg" href={links.owner || links.view} target="_blank" rel="noreferrer">
-            Open presentation ↗
+            Open presentation
           </a>
-          <button
-            type="button"
-            className="btn btn--lg"
-            onClick={() => void copyText("view-quick", links.view)}
-          >
-            {copied === "view-quick" ? "Copied" : "Copy view link"}
+          <button className="btn btn--lg" type="button" aria-haspopup="dialog" onClick={() => onShare(title, links.view)}>
+            {ShareIcon}
+            Share
           </button>
-        </div>
-
-        {!isSignedIn && (
-          <div className="receipt-account-cta">
-            <div>
-              <strong>Save this to an account</strong>
-              <span>Access your uploads anytime without storing links.</span>
-            </div>
-            <button type="button" className="btn btn--accent" onClick={handleSaveViaNewAccount}>
-              Save to account
-            </button>
-          </div>
-        )}
-
-        <details className="receipt-links-details" open={!savedToAccount}>
-          <summary>{savedToAccount ? "Show links" : "Links"}</summary>
-          <div className="receipt-links-grid">
-            {(["view", "owner", "remove"] as const).map(
-              (k) =>
-                links[k] && (
-                  <div key={k} className="receipt-link-row">
-                    <label htmlFor={k}>
-                      {{ view: "View link", owner: "Edit link (private)", remove: "Delete link (private)" }[k]}
-                    </label>
-                    <div className="share-line">
-                      <input
-                        className="title-field"
-                        readOnly
-                        id={k}
-                        value={links[k]}
-                        onFocus={(e) => e.target.select()}
-                      />
-                      <button type="button" className="btn" onClick={() => void copyText(k, links[k])}>
-                        {copied === k ? "Copied" : "Copy"}
-                      </button>
-                    </div>
-                  </div>
-                )
-            )}
-          </div>
-        </details>
-
-        <div className="receipt-footer">
-          <button type="button" className="btn btn--ghost" onClick={resetAll}>
-            + Upload another file
+          <button type="button" className="receipt-again" onClick={resetAll}>
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
+              <path d="M3 8h10M8 3v10" />
+            </svg>
+            Upload another
           </button>
         </div>
       </div>
@@ -293,11 +271,11 @@ export function UploadZone({ isSignedIn = false, onStageChange, onUploaded, onPu
                   {ign && <span className="font-badge font-badge--muted">Ignored</span>}
                 </div>
                 <div className="font-prompt-actions">
-                  <label className="btn" style={{ cursor: "pointer" }}>
+                  <label className="btn font-select" style={{ cursor: "pointer" }}>
                     {up ? "Change" : "Upload font"}
                     <input
                       type="file"
-                      hidden
+                      className="sr-only"
                       accept=".ttf,.otf,.woff,.woff2"
                       disabled={!!progress}
                       onChange={(e) => {
@@ -359,7 +337,6 @@ export function UploadZone({ isSignedIn = false, onStageChange, onUploaded, onPu
             disabled={!!progress}
             onClick={() => {
               setMissingFonts(null);
-              notifyStage("idle");
             }}
           >
             Back
@@ -371,38 +348,43 @@ export function UploadZone({ isSignedIn = false, onStageChange, onUploaded, onPu
 
   const isPdf = file ? /\.pdf$/i.test(file.name) : false;
 
+  async function startUpload() {
+    if (!file || progress) return;
+    setError("");
+    setProgress("Checking file...");
+    try {
+      if (/\.pptx$/i.test(file.name)) {
+        const { resolved, missing } = await inspectPptxFonts(file, setProgress);
+        if (missing.length > 0) {
+          setResolvedCount(resolved.length);
+          setMissingFonts(missing);
+          setProgress("");
+          return;
+        }
+      }
+      const res = await upload(file, setProgress, undefined, accountId);
+      await saveToLibrary(file, title, res);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Upload failed");
+    } finally {
+      setProgress("");
+    }
+  }
+
   return (
     <form
-      className="studio-card"
-      onSubmit={async (e) => {
+      className={file ? "studio-card" : "studio-picker"}
+      onSubmit={e => {
         e.preventDefault();
-        if (!file || progress) return;
-        setError("");
-        setProgress("Checking file...");
-        notifyStage("uploading");
-        try {
-          if (/\.pptx$/i.test(file.name)) {
-            const { resolved, missing } = await inspectPptxFonts(file, setProgress);
-            if (missing.length > 0) {
-              setResolvedCount(resolved.length);
-              setMissingFonts(missing);
-              setProgress("");
-              notifyStage("fonts");
-              return;
-            }
-          }
-          const res = await upload(file, setProgress);
-          await saveToLibraryIfSignedIn(file, title, res);
-          setLinks(res);
-          notifyStage("done");
-        } catch (err) {
-          setError(err instanceof Error ? err.message : "Upload failed");
-          notifyStage("idle");
-        } finally {
-          setProgress("");
-        }
+        if (publishPublic) setConfirmPublish(true);
+        else void startUpload();
       }}
     >
+      {confirmPublish && file && (
+        <UploadConfirmation title={title || file.name} publishAs={displayName || "Member"}
+          onConfirm={async () => { setConfirmPublish(false); void startUpload(); }}
+          onClose={() => setConfirmPublish(false)} />
+      )}
       <input
         ref={input}
         type="file"
@@ -410,7 +392,10 @@ export function UploadZone({ isSignedIn = false, onStageChange, onUploaded, onPu
         hidden
         accept=".pdf,.pptx"
         disabled={!!progress}
-        onChange={(e) => handleSelectFile(e.target.files?.[0])}
+        onChange={(e) => {
+          const selected = e.target.files?.[0];
+          if (selected) handleSelectFile(selected);
+        }}
       />
 
       {!file ? (
@@ -430,62 +415,75 @@ export function UploadZone({ isSignedIn = false, onStageChange, onUploaded, onPu
             if (!progress) handleSelectFile(e.dataTransfer.files[0]);
           }}
         >
-          <div className="studio-drop-icon" aria-hidden="true">
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          <span className="btn btn--accent btn--lg">
+            <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
               <polyline points="17 8 12 3 7 8" />
               <line x1="12" y1="3" x2="12" y2="15" />
             </svg>
-          </div>
-          <span className="studio-drop-title">Drop a .pptx or .pdf file here</span>
-          <span className="studio-drop-sub">or click to browse</span>
-          <div className="studio-format-pills">
-            <span>PPTX</span>
-            <span>PDF</span>
-            <span>Up to 1 GB</span>
-          </div>
+            Choose a file
+          </span>
+          <span className="studio-drop-sub">or drag and drop it here</span>
+          <span className="studio-limits">PPTX up to 1 GB · PDF up to 240 MB</span>
         </button>
       ) : (
         <div className="studio-selected">
-          <div className="studio-file-chip">
-            <span className={`file-badge file-badge--${isPdf ? "pdf" : "pptx"}`}>
-              {isPdf ? "PDF" : "PPTX"}
+          <div className="studio-file-row">
+            <span className={`studio-file-icon${isPdf ? " is-pdf" : ""}`}>
+              <svg viewBox="0 0 38 44" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden="true">
+                <path d="M5 1h19l11 11v27a4 4 0 0 1-4 4H5a4 4 0 0 1-4-4V5a4 4 0 0 1 4-4Z" fill="currentColor" fillOpacity=".08" />
+                <path d="M24 1v8a3 3 0 0 0 3 3h8" />
+              </svg>
+              <span>{isPdf ? "PDF" : "PPTX"}</span>
             </span>
             <div className="studio-file-meta">
-              <strong>{file.name}</strong>
+              <strong title={file.name} dir="auto">{file.name}</strong>
               <span>{formatBytes(file.size)}</span>
             </div>
             <button
               type="button"
               className="btn btn--ghost"
               disabled={!!progress}
-              onClick={() => handleSelectFile(undefined)}
-              aria-label="Remove file"
+              onClick={() => input.current?.click()}
+              aria-label="Change file"
             >
               Change
             </button>
+            {!isPdf && file.size >= 240 * 1024 * 1024 && (
+              <p className="studio-size-note">PowerPoint files must fit within 248 MB after optimisation.</p>
+            )}
           </div>
 
           <label className="studio-title-label">
-            <span>Title</span>
+            Presentation title
             <input
               type="text"
               className="title-field"
+              maxLength={140}
               value={title}
               disabled={!!progress}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="Presentation title"
+              placeholder={stripExt(file.name)}
             />
           </label>
 
           <label className="studio-public-toggle">
+            <span>
+              <span id="publish-label">List in Public uploads</span>
+              <span id="publish-description">
+                <span aria-hidden={publishPublic}>Only people with the link can view this file.</span>
+                <span aria-hidden={!publishPublic}>Anyone can find this file and see your display name.</span>
+              </span>
+            </span>
             <input
               type="checkbox"
+              role="switch"
+              aria-labelledby="publish-label"
+              aria-describedby="publish-description"
               checked={publishPublic}
               disabled={!!progress}
               onChange={(e) => setPublishPublic(e.target.checked)}
             />
-            <span>Publish to Public uploads (anyone on this site can view)</span>
           </label>
         </div>
       )}
@@ -499,18 +497,19 @@ export function UploadZone({ isSignedIn = false, onStageChange, onUploaded, onPu
 
       {error && <p role="alert" className="upload-error">{error}</p>}
 
-      <div className="studio-card-actions">
-        <button className="btn btn--accent btn--lg studio-submit" id="submit" disabled={!file || !!progress}>
-          {progress || "Encrypt and upload"}
-        </button>
-      </div>
-
-      <div className="studio-card-foot">
-        <details className="studio-tip">
-          <summary>Using Google Slides?</summary>
-          <p>Go to <strong>File → Download → Microsoft PowerPoint (.pptx)</strong>, then upload that file here.</p>
-        </details>
-      </div>
+      {file ? (
+        !progress && (
+          <button className="btn btn--accent btn--lg studio-submit" id="submit">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+              <rect x="4.5" y="10" width="15" height="11" rx="2.5" />
+              <path d="M7.5 10V7a4.5 4.5 0 0 1 9 0v3M12 15v2" />
+            </svg>
+            Encrypt and upload
+          </button>
+        )
+      ) : (
+        slidesHelp
+      )}
     </form>
   );
 }

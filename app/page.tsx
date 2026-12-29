@@ -1,7 +1,7 @@
 import { listPresentations } from "@/app/lib/pdf-processor";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/app/lib/auth";
-import { getPublicUploads, getUserUploads } from "@/app/lib/accounts";
+import { getPublicUploads, libraryWithAccess, sharedUploads } from "@/app/lib/accounts";
 import { HomeWorkspace } from "./components/HomeWorkspace";
 
 export const dynamic = "force-dynamic";
@@ -24,9 +24,10 @@ export default async function HomePage() {
       }
     : null;
 
-  const [initialUploads, initialPublicUploads] = await Promise.all([
-    userId ? getUserUploads(userId) : Promise.resolve([]),
+  const [initialUploads, initialPublicUploads, initialShared] = await Promise.all([
+    userId ? libraryWithAccess(userId) : Promise.resolve([]),
     getPublicUploads(),
+    userId ? sharedUploads(userId) : [],
   ]);
 
   const legacyPresentations = listPresentations()
@@ -40,7 +41,9 @@ export default async function HomePage() {
 
   return (
     <HomeWorkspace
+      key={userId || "guest"}
       user={user}
+      initialShared={initialShared}
       initialUploads={initialUploads}
       initialPublicUploads={initialPublicUploads}
       legacyPresentations={legacyPresentations}

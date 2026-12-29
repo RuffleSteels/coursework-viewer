@@ -1,4 +1,5 @@
 import {PrivateDeck} from "@/app/components/PrivateDeck";
+import {VellumWordmark} from "@/app/components/VellumMark";
 import { notFound, redirect } from "next/navigation";
 import type { Metadata } from "next";
 import { SlideViewer } from "@/app/components/SlideViewer";
@@ -14,11 +15,11 @@ interface Props {
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
     const { id } = await params;
-    if(id==="private")return {title:"Private coursework"};
+    if(id==="private")return {title:"Vellum"};
     const meta = getPresentationMeta(id);
     if (!meta?.isPublic) return { title: "Not Found" };
     return {
-        title: `${meta.title} — Coursework`,
+        title: `${meta.title} — Vellum`,
         openGraph: {
             title: meta.title,
             images: [`${process.env.NEXT_PUBLIC_BASE_PATH}/media/${id}/thumb-0001.webp?v=2`],
@@ -39,7 +40,7 @@ export default async function ViewPage({ params }: Props) {
 
     // If it's not public and not admin, redirect to sign in
     if (!meta.isPublic && !isAdmin) {
-        redirect(`${process.env.NEXT_PUBLIC_BASE_PATH}/auth/signin?callbackUrl=/coursework/view/` + id);
+        redirect(`${process.env.NEXT_PUBLIC_BASE_PATH || ""}/auth/signin?callbackUrl=${process.env.NEXT_PUBLIC_BASE_PATH || ""}/view/` + id);
     }
 
     // Note: If meta.isPublic is true, we show the SlideViewer.
@@ -49,12 +50,12 @@ export default async function ViewPage({ params }: Props) {
         <Suspense fallback={<div className="editor-loading"><div className="spinner" />Loading viewer…</div>}>
             {
                 isAdmin ? <header className="editor-topbar">
-                    <a href={`${process.env.NEXT_PUBLIC_BASE_PATH}/`} className="nav-logo">Coursework</a>
+                    <a href={`${process.env.NEXT_PUBLIC_BASE_PATH}/`} className="nav-logo"><VellumWordmark size={18} /></a>
                     <span className="editor-title">{meta.title}</span>
                     <a className={'editor-title'} style={{
                         width: '100%',
                         textAlign:'right'
-                    }} href="/coursework/api/auth/signout">Sign Out</a>
+                    }} href={`${process.env.NEXT_PUBLIC_BASE_PATH || ""}/api/auth/signout`}>Sign Out</a>
                 </header> : null
             }
 

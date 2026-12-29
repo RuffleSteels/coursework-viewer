@@ -1,8 +1,8 @@
 "use client";
-import {useEffect,useRef,useState} from "react";
+import {memo,useEffect,useRef,useState} from "react";
 import type {Deck} from "./PrivateDeck";
 
-export function DeckCanvas({deck,page,small=false}:{deck:Deck,page:number,small?:boolean}){
+export const DeckCanvas=memo(function DeckCanvas({deck,page,small=false}:{deck:Deck,page:number,small?:boolean}){
   const ref=useRef<HTMLCanvasElement>(null);
   const movies=useRef<HTMLDivElement>(null);
   const [failed,fail]=useState(false);
@@ -22,7 +22,7 @@ export function DeckCanvas({deck,page,small=false}:{deck:Deck,page:number,small?
     }
     const observer=new IntersectionObserver(entries=>{
       if(entries.some(e=>e.isIntersecting)){observer.disconnect();void draw()}
-    });
+    },{rootMargin:"240px"});
     if(small)observer.observe(canvas);
     else queueMicrotask(()=>{if(!stopped)void draw()});
     return ()=>{stopped=true;observer.disconnect();release?.()};
@@ -33,4 +33,4 @@ export function DeckCanvas({deck,page,small=false}:{deck:Deck,page:number,small?
     {!small&&<div ref={movies} className="deck-movies" onMouseDown={e=>e.stopPropagation()} onClick={e=>e.stopPropagation()} onTouchStart={e=>e.stopPropagation()} onTouchEnd={e=>e.stopPropagation()}/>}
     {failed&&<span className="deck-error">{small?"—":"Preview unavailable. Download to open this slide."}</span>}
   </>;
-}
+});

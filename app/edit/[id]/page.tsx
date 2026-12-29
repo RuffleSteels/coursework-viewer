@@ -5,6 +5,7 @@ import { useParams, useRouter, useSearchParams } from "next/navigation";
 import type { VideoOverlay } from "@/app/lib/video-overlays";
 import type { TextBlock } from "@/app/lib/text-blocks";
 import { useSession } from "next-auth/react";
+import { VellumWordmark } from "@/app/components/VellumMark";
 import {
     OverlayTextBox,
     TextBlockPropertiesPanel,
@@ -88,7 +89,7 @@ function EditorContent() {
     useEffect(() => {
         if (status === "unauthenticated") {
             router.push(
-                `${process.env.NEXT_PUBLIC_BASE_PATH}/auth/signin?callbackUrl=/coursework/edit/${id}`
+                `${process.env.NEXT_PUBLIC_BASE_PATH || ""}/auth/signin?callbackUrl=${process.env.NEXT_PUBLIC_BASE_PATH || ""}/edit/${id}`
             );
         }
     }, [status, router, id]);
@@ -399,7 +400,7 @@ function EditorContent() {
                     href={`${process.env.NEXT_PUBLIC_BASE_PATH}/`}
                     className="nav-logo"
                 >
-                    Coursework
+                    <VellumWordmark size={18} />
                 </a>
                 <span className="editor-title">{meta.title}</span>
                 <div className="editor-topbar-actions">

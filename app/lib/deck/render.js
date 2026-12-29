@@ -1,6 +1,6 @@
 
 
-const endpoint="/coursework/api/local-preview";
+const endpoint=(process.env.NEXT_PUBLIC_BASE_PATH || "")+"/api/local-preview";
 export async function renderer(count) {
   const native=["localhost","127.0.0.1"].includes(location.hostname) &&
     (await fetch(endpoint,{cache:"no-store"}).catch(()=>null))?.status===204;
