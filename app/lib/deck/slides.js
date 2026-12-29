@@ -2,6 +2,7 @@ import {Package,playVideos} from "./package.js";
 import {renderer} from "./render.js";
 import {openDeck} from "./engine.js";
 import {loadDeckFonts} from "./fonts.js";
+import {buildSlidesPdf} from "./export-pdf.js";
 import {zipSync,unzipSync,strToU8} from "fflate";
 
 const magic="CW02";
@@ -153,8 +154,28 @@ export function lazyViewer({manifest,edited,read,readPreview,loadFull,write,font
       }
     }:null,
     async download(onProgress){
-      const v=await ensureFull(onProgress);
-      return v.download();
+      return buildSlidesPdf({
+        count,
+        ratio,
+        onProgress,
+        getSlideBytes: async (n) => {
+          const orig = mapIndex(n);
+          if (edited.has(orig)) {
+            const patch = await loadPatch(orig);
+            if (patch.files[PREVIEW_KEY]) return patch.files[PREVIEW_KEY];
+          }
+          const bytes = await fetchPreviewBytes(orig, "low");
+          if (bytes) return bytes;
+          // Fallback: render from full deck only if this slide has no preview
+          const v = await ensureFull();
+          const canvas = document.createElement("canvas");
+          await v.paint(n, canvas, false);
+          const blob = await new Promise((resolve, reject) =>
+            canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Render failed"))), "image/jpeg", 0.85)
+          );
+          return new Uint8Array(await blob.arrayBuffer());
+        },
+      });
     },
     async videos(n,host){
       const orig=mapIndex(n);
@@ -269,13 +290,35 @@ export function viewer({file,pages,edited,read,write,name,fontState,saveFonts,in
       await saveOrder(mapped);
       slideOrder=mapped;
     }:null,
-    async download(){
-      const isReordered=slideOrder.some((v,i)=>v!==i);
-      if(!edited.size&&!isReordered)return file;
-      const pkg=new Package(file);
-      for(const n of edited)merge(pkg,(await load(n)).files);
-      if(isReordered)pkg.reorderSlides(slideOrder);
-      return pkg.bytes();
+    async download(onProgress){
+      return buildSlidesPdf({
+        count,
+        ratio: source.w / source.h,
+        onProgress,
+        getSlideBytes: async (n) => {
+          const orig = mapIndex(n);
+          if (edited.has(orig)) {
+            const patch = await load(orig);
+            if (patch.files[PREVIEW_KEY]) return patch.files[PREVIEW_KEY];
+          }
+          if (pages[orig]) return pages[orig];
+          await ensureSlideFonts(orig);
+          const pkg = await current(orig);
+          const deck = await openDeck(pkg.single(orig));
+          try {
+            const canvas = document.createElement("canvas");
+            canvas.width = 1600;
+            canvas.height = Math.round(1600 * source.h / source.w);
+            await deck.render(0, canvas, { fit: "contain", width: canvas.width, height: canvas.height, dpr: 1 });
+            const blob = await new Promise((resolve, reject) =>
+              canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Render failed"))), "image/jpeg", 0.85)
+            );
+            return new Uint8Array(await blob.arrayBuffer());
+          } finally {
+            deck.destroy();
+          }
+        },
+      });
     },
     async videos(n,host){const orig=mapIndex(n);return playVideos(await current(orig),orig,host)},
     async paint(n,canvas,small){
