@@ -1,3 +1,4 @@
+import { guard } from "@/app/lib/access";
 import { NextRequest, NextResponse } from "next/server";
 import * as path from "path";
 import { spawn } from "child_process";
@@ -9,6 +10,8 @@ export async function POST(
 ) {
     try {
         const { id } = await params;
+    const denied = await guard(id, true);
+    if (denied) return denied;
         const { quality = 75 } = await req.json();
 
         const meta = getPresentationMeta(id);
@@ -16,7 +19,7 @@ export async function POST(
             return NextResponse.json({ error: "Presentation not found" }, { status: 404 });
         }
 
-        const dir = path.join(process.cwd(), "public", "slides", id);
+        const dir = path.join(process.cwd(), "data", "slides", id);
 
         // quick validation only
         const hasSources = true; // optionally keep fs check if you want
@@ -50,6 +53,6 @@ export async function POST(
 
     } catch (err) {
         console.error("Recompression error:", err);
-        return NextResponse.json({ error: String(err) }, { status: 500 });
+        return NextResponse.json({ error: "Recompression failed" }, { status: 500 });
     }
 }

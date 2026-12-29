@@ -1,0 +1,921 @@
+#studio video { background: #111; }
+#studio {
+  --blue: var(--accent);
+  --surface-0: #111215;
+  --surface-1: #18191e;
+  --surface-2: #1f2128;
+  --surface-3: #2a2d36;
+  --line: #282a33;
+  --line-strong: #393c47;
+  --text-dim: #9296a3;
+  box-sizing: border-box;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  max-width: none;
+  max-height: none;
+  width: 100vw;
+  height: 100dvh;
+  color: #eceef2;
+  background: var(--surface-0);
+  font: 13px/1.4 'Inter', system-ui, -apple-system, sans-serif;
+  color-scheme: dark;
+}
+#studio[open] {
+  display: grid;
+  grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+}
+#studio.busy {
+  pointer-events: none;
+  opacity: 0.78;
+}
+#studio .ico {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  display: block;
+}
+
+/* ── Top Title Bar & Quick Access Toolbar ──────────────────────────────── */
+#studio .bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 14px;
+  background: var(--surface-1);
+  border-bottom: 1px solid var(--line);
+}
+#studio .bar-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+#studio .brand {
+  color: var(--accent);
+  font-family: var(--font-serif);
+  font-style: normal;
+  font-weight: 800;
+  font-size: 21px;
+  letter-spacing: -0.02em;
+  flex-shrink: 0;
+}
+#studio .bar-slash {
+  color: #4b4e5a;
+  font-size: 14px;
+  user-select: none;
+}
+#filename {
+  font-weight: 500;
+  font-size: 13px;
+  color: #d4d6de;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+#studio .dirty-pill {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(200, 185, 122, 0.14);
+  border: 1px solid rgba(200, 185, 122, 0.35);
+  color: var(--accent);
+  flex-shrink: 0;
+}
+#studio .bar-qat {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  background: var(--surface-0);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+#studio .bar-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+/* Base interactive elements */
+#studio button,
+#studio input,
+#studio select {
+  margin: 0;
+  border: 1px solid var(--line-strong);
+  background: var(--surface-3);
+  color: #eceef2;
+  padding: 5px 10px;
+  border-radius: 6px;
+  font: inherit;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+#studio button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  line-height: 1;
+}
+#studio button:hover:not(:disabled) {
+  background: #353844;
+  border-color: #4d5160;
+  cursor: pointer;
+}
+#studio button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+#studio .icon-btn {
+  width: 30px;
+  height: 28px;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  color: #c7cad4;
+}
+#studio .icon-btn:hover:not(:disabled) {
+  background: var(--surface-3);
+  border-color: transparent;
+  color: #fff;
+}
+#studio .close-btn:hover:not(:disabled) {
+  background: rgba(220, 68, 68, 0.18);
+  color: #fca5a5;
+}
+#studio .ghost-btn {
+  height: 28px;
+  padding: 0 10px;
+  border-color: transparent;
+  background: transparent;
+  color: #c7cad4;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+#studio .ghost-btn:hover:not(:disabled) {
+  background: var(--surface-3);
+  border-color: transparent;
+  color: #fff;
+}
+#studio .ghost-btn.is-active {
+  background: rgba(200, 185, 122, 0.15);
+  border-color: rgba(200, 185, 122, 0.4);
+  color: var(--accent);
+}
+#studio .save-btn {
+  height: 30px;
+  padding: 0 13px;
+  background: #6c5d33;
+  border-color: var(--accent);
+  color: #fff;
+  font-weight: 600;
+  font-size: 12.5px;
+}
+#studio .save-btn:hover:not(:disabled) {
+  background: #806f3e;
+  border-color: #e0cf8f;
+}
+#studio .btn-danger {
+  border-color: #6b2929;
+  background: rgba(127, 29, 29, 0.28);
+  color: #f4a2a2;
+}
+#studio .btn-danger:hover:not(:disabled) {
+  background: #6b2424;
+  border-color: #9e3838;
+  color: #fff;
+}
+
+/* ── PowerPoint-Style Tab Strip (Home | Insert) ────────────────────────── */
+#studio .ppt-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 14px;
+  height: 32px;
+  background: #1a1b1f;
+  border-bottom: 1px solid #2b2c32;
+}
+#studio .ppt-tab {
+  position: relative;
+  height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: #a9adba;
+  font-size: 13px;
+  font-weight: 500;
+}
+#studio .ppt-tab:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.05);
+  border: 0;
+  color: #fff;
+}
+#studio .ppt-tab.is-active {
+  color: #fff;
+  font-weight: 600;
+}
+#studio .ppt-tab.is-active::after {
+  content: "";
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 0;
+  height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: var(--accent);
+}
+
+/* ── PowerPoint-Style Dark Ribbon (no bottom group labels) ─────────────── */
+#studio .ribbon {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 14px;
+  min-height: 68px;
+  background: #232429;
+  border-bottom: 1px solid #30323a;
+  overflow-x: auto;
+}
+#studio .ribbon-sep {
+  width: 1px;
+  height: 46px;
+  background: #363842;
+  flex-shrink: 0;
+}
+#studio .ribbon-hint {
+  display: flex;
+  align-items: center;
+  color: var(--text-dim);
+  font-size: 12.5px;
+  padding-left: 4px;
+}
+#studio .ppt-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+#studio .ppt-stack {
+  display: inline-flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+#studio .ppt-subrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+/* Large vertical icon-over-label buttons (just like PowerPoint Home/Insert) */
+#studio .ppt-big-btn {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 52px;
+  height: 54px;
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: #d8dae2;
+}
+#studio .ppt-big-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: transparent;
+  color: #fff;
+}
+#studio .ppt-big-btn.is-on {
+  background: rgba(200, 185, 122, 0.18);
+  border-color: rgba(200, 185, 122, 0.5);
+  color: #fff;
+}
+#studio .ppt-big-ico .ico {
+  width: 22px;
+  height: 22px;
+  stroke-width: 1.5;
+}
+#studio .ppt-big-lbl {
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+#studio .ico-blue .ppt-big-ico,
+#studio .ico-blue .ico {
+  color: #60a5fa;
+}
+#studio .ico-gold .ppt-big-ico,
+#studio .ico-gold .ico {
+  color: var(--accent);
+}
+#studio .ppt-danger-big {
+  color: #d08c8c;
+}
+#studio .ppt-danger-big:hover:not(:disabled) {
+  background: rgba(220, 38, 38, 0.16);
+  color: #fca5a5;
+}
+
+/* Flat compact ribbon buttons (Font B/I/U, Align, Text Box/Video list, Arrange) */
+#studio .ppt-flat-btn {
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: #d4d6de;
+  font-size: 12px;
+  font-weight: 400;
+}
+#studio .ppt-flat-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: transparent;
+  color: #fff;
+}
+#studio .ppt-flat-btn.is-on {
+  background: rgba(200, 185, 122, 0.22);
+  border-color: rgba(200, 185, 122, 0.45);
+  color: #fff;
+}
+#studio .ppt-fmt {
+  min-width: 25px;
+  padding: 0 5px;
+  justify-content: center;
+}
+#studio .ppt-list-btn {
+  justify-content: flex-start;
+  padding: 0 7px;
+  gap: 6px;
+  font-size: 11.5px;
+}
+#studio .ppt-list-btn .ico {
+  width: 14px;
+  height: 14px;
+}
+#studio .ppt-txt-ico {
+  font-size: 12px;
+  font-weight: 500;
+  padding: 0 5px;
+}
+#studio .ppt-sm-ico {
+  font-size: 10.5px;
+}
+#studio .ppt-mini-sep {
+  width: 1px;
+  height: 16px;
+  background: #3b3d47;
+  margin: 0 3px;
+}
+
+/* Font family & size inputs matching PowerPoint dark mode */
+#studio .ppt-select {
+  height: 24px;
+  width: 148px;
+  padding: 0 6px;
+  font-size: 12px;
+  background: #1b1c20;
+  border: 1px solid #3b3d47;
+  border-radius: 4px;
+  color: #e8eaef;
+}
+#studio .ppt-select:disabled {
+  opacity: 0.42;
+}
+#studio .ppt-size {
+  width: 44px;
+  height: 24px;
+  padding: 0 4px;
+  font-size: 12px;
+  text-align: center;
+  background: #1b1c20;
+  border: 1px solid #3b3d47;
+  border-radius: 4px;
+  color: #e8eaef;
+  -moz-appearance: textfield;
+}
+#studio .ppt-size:disabled {
+  opacity: 0.42;
+}
+#studio .ppt-size::-webkit-outer-spin-button,
+#studio .ppt-size::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+/* PowerPoint-style Text Color Swatch Button */
+#studio .color-swatch-btn {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 24px;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  background: transparent;
+  cursor: pointer;
+  overflow: hidden;
+  gap: 1px;
+}
+#studio .color-swatch-btn:hover:not(.is-disabled) {
+  background: rgba(255, 255, 255, 0.09);
+}
+#studio .color-swatch-btn.is-disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+#studio .color-glyph {
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  color: #eceef2;
+}
+#studio .color-bar {
+  width: 14px;
+  height: 3px;
+  border-radius: 1px;
+}
+#studio .color-hidden {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  cursor: pointer;
+}
+
+/* Compact 2x2 Position/Size grid (no bulky spin arrows) */
+#studio .ppt-pos-grid {
+  display: grid;
+  grid-template-columns: repeat(2, auto);
+  gap: 4px 8px;
+  padding: 0 4px;
+}
+#studio .ppt-pos-grid label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: #8f93a1;
+}
+#studio .ppt-pos-grid label span {
+  width: 11px;
+  text-align: right;
+  font-weight: 500;
+}
+#studio .ppt-pos-grid input {
+  width: 48px;
+  height: 22px;
+  padding: 0 5px;
+  font-size: 11.5px;
+  background: #1b1c20;
+  border: 1px solid #3b3d47;
+  border-radius: 4px;
+  color: #e4e6ec;
+  text-align: right;
+  -moz-appearance: textfield;
+}
+#studio .ppt-pos-grid input::-webkit-outer-spin-button,
+#studio .ppt-pos-grid input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+/* ── Main Slide Workspace ──────────────────────────────────────────────── */
+#studio .work {
+  position: relative;
+  display: flex;
+  min-height: 0;
+  min-width: 0;
+}
+#desk {
+  flex: 1;
+  display: flex;
+  overflow: auto;
+  padding: 28px 36px;
+  background: radial-gradient(circle at 50% 35%, #171920 0%, #0e0f12 100%);
+  min-height: 0;
+  min-width: 0;
+}
+#paper {
+  position: relative;
+  width: 100%;
+  max-width: 1120px;
+  margin: auto;
+  box-shadow: 0 18px 54px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  background: #fff;
+  flex-shrink: 0;
+}
+#paper canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 0;
+  user-select: none;
+}
+#targets {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+}
+
+/* PowerPoint-style Selection Frame & Circular Handles */
+#studio .hit {
+  cursor: move;
+  touch-action: none;
+  box-sizing: border-box;
+}
+#studio .hit:hover {
+  outline: 1px dashed rgba(200, 185, 122, 0.75);
+}
+#studio .hit.active {
+  outline: 1.5px solid var(--accent);
+  z-index: 3;
+}
+#studio .hit.editing {
+  outline: 2px solid var(--accent);
+  background: rgba(255, 255, 255, 0.01);
+  cursor: text;
+  z-index: 5;
+}
+#studio .hit .handle {
+  display: none;
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  background: #fff;
+  border: 1.5px solid var(--accent);
+  border-radius: 999px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  box-sizing: border-box;
+  z-index: 6;
+}
+#studio .hit.active .handle {
+  display: block;
+}
+#studio .hit .handle[data-dir="nw"] { top: -5px; left: -5px; cursor: nwse-resize; }
+#studio .hit .handle[data-dir="n"]  { top: -5px; left: calc(50% - 5px); cursor: ns-resize; }
+#studio .hit .handle[data-dir="ne"] { top: -5px; right: -5px; cursor: nesw-resize; }
+#studio .hit .handle[data-dir="e"]  { top: calc(50% - 5px); right: -5px; cursor: ew-resize; }
+#studio .hit .handle[data-dir="se"] { bottom: -5px; right: -5px; cursor: nwse-resize; }
+#studio .hit .handle[data-dir="s"]  { bottom: -5px; left: calc(50% - 5px); cursor: ns-resize; }
+#studio .hit .handle[data-dir="sw"] { bottom: -5px; left: -5px; cursor: nesw-resize; }
+#studio .hit .handle[data-dir="w"]  { top: calc(50% - 5px); left: -5px; cursor: ew-resize; }
+
+/* In-place WYSIWYG text editor */
+#studio .inline-editor {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  outline: none;
+  overflow: visible;
+  white-space: pre-wrap;
+  word-break: break-word;
+  cursor: text;
+  caret-color: currentColor;
+  user-select: text;
+  -webkit-user-select: text;
+}
+#studio .inline-editor p,
+#studio .inline-editor div {
+  margin: 0;
+  padding: 0;
+}
+
+/* Floating missing-font bar & picker */
+#studio .font-banner {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  align-self: center;
+  padding: 4px 10px;
+  background: #2b2416;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  font-size: 12px;
+  color: #f3e6be;
+}
+#studio .font-popover {
+  position: fixed;
+  top: 108px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(380px, 92vw);
+  background: var(--surface-1);
+  border: 1px solid #444752;
+  border-radius: 10px;
+  padding: 14px;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.7);
+  z-index: 30;
+  display: grid;
+  gap: 10px;
+}
+#studio .font-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-weight: 600;
+}
+#studio .font-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+#studio .font-chip {
+  padding: 4px 9px;
+  font-size: 12px;
+  border-radius: 5px;
+}
+#studio .font-chip:hover {
+  border-color: var(--accent);
+}
+
+/* ── Selection & Layers Drawer ─────────────────────────────────────────── */
+#studio .layers-drawer {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 260px;
+  max-height: calc(100% - 24px);
+  background: rgba(24, 25, 30, 0.96);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  z-index: 20;
+}
+#studio .layers-drawer[hidden] {
+  display: none;
+}
+#studio .layers-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--line);
+}
+#studio .layers-head h3 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: #e4e6ec;
+}
+#layers-count {
+  font-size: 11px;
+  color: var(--text-dim);
+  background: var(--surface-1);
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+}
+#layers {
+  overflow-y: auto;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+#studio .layer-row {
+  position: relative;
+  width: 100%;
+  justify-content: flex-start;
+  padding: 7px 9px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  font-size: 12px;
+  color: #cfd2dc;
+  cursor: grab;
+}
+#studio .layer-row:active {
+  cursor: grabbing;
+}
+#studio .layer-row.is-dragging {
+  opacity: 0.35;
+}
+#studio .layer-row.drop-before::before,
+#studio .layer-row.drop-after::after {
+  content: "";
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+  pointer-events: none;
+}
+#studio .layer-row.drop-before::before { top: -2px; }
+#studio .layer-row.drop-after::after { bottom: -2px; }
+#studio .layer-grip {
+  color: #555966;
+  font-size: 11px;
+  letter-spacing: -1.5px;
+  line-height: 1;
+  user-select: none;
+  flex-shrink: 0;
+}
+#studio .layer-row:hover .layer-grip {
+  color: #9ba0b0;
+}
+#studio .layer-row:hover {
+  background: var(--surface-3);
+  border-color: transparent;
+}
+#studio .layer-row.active {
+  background: rgba(200, 185, 122, 0.16);
+  border-color: rgba(200, 185, 122, 0.45);
+  color: #fff;
+}
+#studio .layer-ico {
+  color: var(--text-dim);
+  display: inline-flex;
+}
+#studio .layer-row.active .layer-ico {
+  color: var(--accent);
+}
+#studio .layer-name {
+  flex: 1;
+  text-align: left;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+#studio .layer-kind {
+  font-size: 10px;
+  color: #747886;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+/* ── Bottom Status Bar & PowerPoint Zoom Controls ──────────────────────── */
+#studio footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 14px;
+  background: var(--surface-1);
+  border-top: 1px solid var(--line);
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+#studio .foot-left {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+#studio .foot-dot {
+  color: #4b4e5a;
+}
+#sel-info {
+  color: #c2c5d0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 240px;
+}
+#studio .zoom-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+#studio .zoom-btn {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  color: #a9adba;
+}
+#studio .zoom-btn .ico {
+  width: 13px;
+  height: 13px;
+}
+#studio .zoom-btn:hover:not(:disabled) {
+  background: var(--surface-3);
+  color: #fff;
+}
+#studio input[type="range"] {
+  padding: 0;
+  width: 96px;
+  height: 4px;
+  border: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+#zoom-val {
+  min-width: 36px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: #cfd2dc;
+}
+#studio .zoom-fit-btn {
+  height: 22px;
+  padding: 0 7px;
+  font-size: 11px;
+  background: var(--surface-2);
+  border-color: var(--line-strong);
+  color: #cfd2dc;
+}
+
+@media (max-width: 720px) {
+  #desk { padding: 14px; }
+  #tip, #sel-info, .foot-dot { display: none; }
+}
+
+/* ── In-App Modal Dialog ───────────────────────────────────────────────── */
+#studio .studio-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.62);
+  backdrop-filter: blur(4px);
+  display: grid;
+  place-items: center;
+  z-index: 60;
+  padding: 16px;
+}
+#studio .studio-modal {
+  width: min(380px, 100%);
+  background: var(--surface-1);
+  border: 1px solid #3a3c46;
+  border-radius: 10px;
+  padding: 20px;
+  box-shadow: 0 20px 56px rgba(0, 0, 0, 0.65);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+#studio .studio-modal h4 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: #f4f4f5;
+}
+#studio .studio-modal p {
+  margin: 0;
+  font-size: 13px;
+  color: #a1a1aa;
+  line-height: 1.5;
+}
+#studio .studio-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+#studio .btn-primary {
+  background: #6c5d33;
+  border-color: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+
+/* ── In-Place Table Editor ─────────────────────────────────────────────── */
+#studio .inline-table-wrap {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  z-index: 6;
+}
+#studio .inline-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  background: #fff;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.25);
+}
+#studio .inline-table td {
+  border: 1px solid rgba(0, 0, 0, 0.22);
+  padding: 5px 7px;
+  vertical-align: top;
+  outline: none;
+  white-space: pre-wrap;
+  word-break: break-word;
+  cursor: text;
+  user-select: text;
+  -webkit-user-select: text;
+}
+#studio .inline-table td:focus {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}

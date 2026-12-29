@@ -1,3 +1,4 @@
+import {PrivateDeck} from "@/app/components/PrivateDeck";
 import { notFound, redirect } from "next/navigation";
 import type { Metadata } from "next";
 import { SlideViewer } from "@/app/components/SlideViewer";
@@ -5,7 +6,7 @@ import { getPresentationMeta } from "@/app/lib/pdf-processor";
 import { Suspense } from "react";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/app/lib/auth";
-import {signOut} from "next-auth/react";
+import {shared} from "@/app/lib/access";
 
 interface Props {
     params: Promise<{ id: string }>;
@@ -13,30 +14,32 @@ interface Props {
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
     const { id } = await params;
+    if(id==="private")return {title:"Private coursework"};
     const meta = getPresentationMeta(id);
-    if (!meta) return { title: "Not Found" };
+    if (!meta?.isPublic) return { title: "Not Found" };
     return {
         title: `${meta.title} — Coursework`,
         openGraph: {
             title: meta.title,
-            images: [`${process.env.NEXT_PUBLIC_BASE_PATH}/slides/${id}/thumb-0001.webp?v=2`],
+            images: [`${process.env.NEXT_PUBLIC_BASE_PATH}/media/${id}/thumb-0001.webp?v=2`],
         },
     };
 }
 
 export default async function ViewPage({ params }: Props) {
     const { id } = await params;
+    if(id==="private")return <PrivateDeck/>;
     const meta = getPresentationMeta(id);
 
     if (!meta) notFound();
 
     // Pass authOptions here so it knows how to decode the token/role
-    const session = await getServerSession(authOptions) as any;
-    const isAdmin = session?.user?.role === 'admin';
+    const session = await getServerSession(authOptions);
+    const isAdmin = (session?.user as {role?: string} | undefined)?.role === 'admin';
 
     // If it's not public and not admin, redirect to sign in
     if (!meta.isPublic && !isAdmin) {
-        redirect(`${process.env.NEXT_PUBLIC_BASE_PATH}/auth/signin?callbackUrl=/view/` + id);
+        redirect(`${process.env.NEXT_PUBLIC_BASE_PATH}/auth/signin?callbackUrl=/coursework/view/` + id);
     }
 
     // Note: If meta.isPublic is true, we show the SlideViewer.
@@ -51,11 +54,12 @@ export default async function ViewPage({ params }: Props) {
                     <a className={'editor-title'} style={{
                         width: '100%',
                         textAlign:'right'
-                    }} href="/api/auth/signout">Sign Out</a>
+                    }} href="/coursework/api/auth/signout">Sign Out</a>
                 </header> : null
             }
 
             <SlideViewer
+                initialAccess={isAdmin || await shared(meta)}
                 presentationId={id}
                 totalPages={meta.totalPages}
                 aspectRatio={meta.aspectRatio}

@@ -1,36 +1,46 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Coursework viewer
 
-## Getting Started
+Use Node 24 and npm. Run `npm ci` and `npm run dev`, then open
+[the viewer](http://localhost:3000/coursework). Encrypted uploads use the same homepage and slide viewer as existing coursework.
 
-First, run the development server:
+Set NEXT_PUBLIC_BASE_PATH=/coursework, NEXTAUTH_URL=http://localhost:3000/coursework/api/auth,
+NEXTAUTH_SECRET and ADMIN_PASSWORD in a private environment file. Use separate
+development credentials. Sign in as admin. Keep secrets and data out of Git.
+A local standalone build may contain .env. Build production images with the supplied
+Dockerfile and .dockerignore.
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+Run `npm run lint`, `npm run build`, then `npm test`. The test launches the
+standalone server on loopback port 39156 and uses temporary data inside the build.
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Oracle rollout
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+1. Back up the private environment, presentation files and Nginx config outside the web root.
+   Pause writes. Restrict access to /coursework during migration.
+2. In /opt/docker/proxy/conf.d/default.conf replace the location block that aliases
+   /coursework/slides/ with the following rule. Remove any other alias to that directory
+   and the slide bind mount from the proxy service. Keep /coursework/ proxied to
+   coursework:3000, including /coursework/media/. Remove the coursework analytics sub_filter. Forward PUT and DELETE along with GET and POST, including Authorization and If-Match. Check nginx -t and reload.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+       location ^~ /coursework/slides/ { return 404; }
 
-## Learn More
+3. Before starting the new container, move public/slides to data/slides in the app
+   checkout. Check the destination is absent before moving. Ensure container UID 1001 can write data, data/vault and data/slides. Verify all 131 pages, both JSON files and 11 videos.
+4. Rebuild with docker compose up -d --build. Keep one app instance because storage
+   and sign-in throttling are local. Use a trusted proxy rate limit on login and share
+   verification. Set request size limits appropriate to the 100 MiB encrypted upload limit plus overhead (151m in Nginx).
+5. Sign in, disable sharing and re-share with a fresh unique password. The previous
+   metadata could be cached. Purge any shared caches of old slides and API responses.
+   Previous downloads cannot be revoked. Legacy shares otherwise migrate to scrypt
+   on first successful password entry.
+6. Before restoring access, verify old slide paths return 404, signed-out media requests
+   return 401, and authorized slides, videos, admin changes and sign-out work.
+   For rollback keep the public route closed while restoring the backup.
 
-To learn more about Next.js, take a look at the following resources:
+## Native previews on macOS
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Install PowerPoint, Rust and Poppler (pdfinfo and pdftoppm). From the repository run
+`rustc --edition 2021 -O native/render.rs -o native/render` then `npm run studio`.
+Visit http://127.0.0.1:3000/coursework. Use trusted local decks only.
+PowerPoint opens a temporary copy for PDF export. It may come to the foreground.
+Rendered originals are encrypted with the upload. Browser-only mode uses the single-slide renderer.
+The local endpoint is disabled in production. See SCHOOL.md for the link roles and privacy limits.

@@ -61,8 +61,6 @@ function EditorContent() {
     const [overlays, setOverlays] = useState<VideoOverlay[]>([]);
     const [currentSlide, setCurrentSlide] = useState(1);
     const [selectedId, setSelectedId] = useState<string | null>(null);
-    const [uploading, setUploading] = useState(false);
-    const [uploadProgress, setUploadProgress] = useState("");
     const [saving, setSaving] = useState(false);
     const [saved, setSaved] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -73,7 +71,6 @@ function EditorContent() {
     const [propsTab, setPropsTab] = useState<PropsTab>("video");
 
     const stageRef = useRef<HTMLDivElement>(null);
-    const fileInputRef = useRef<HTMLInputElement>(null);
 
     // Text block hook
     const {
@@ -91,7 +88,7 @@ function EditorContent() {
     useEffect(() => {
         if (status === "unauthenticated") {
             router.push(
-                `${process.env.NEXT_PUBLIC_BASE_PATH}/auth/signin?callbackUrl=/edit/${id}`
+                `${process.env.NEXT_PUBLIC_BASE_PATH}/auth/signin?callbackUrl=/coursework/edit/${id}`
             );
         }
     }, [status, router, id]);
@@ -151,43 +148,6 @@ function EditorContent() {
             });
         },
         [saveOverlays]
-    );
-
-    // ── Upload video ──
-    const uploadVideo = useCallback(
-        async (file: File) => {
-            if (!file) return;
-            if (file.size > 300 * 1024 * 1024) {
-                setError("File too large (max 300MB)");
-                return;
-            }
-
-            setUploading(true);
-            setUploadProgress("Uploading…");
-            setError(null);
-
-            const fd = new FormData();
-            fd.append("file", file);
-            fd.append("slideNumber", String(currentSlide));
-
-            try {
-                const res = await fetch(
-                    `${process.env.NEXT_PUBLIC_BASE_PATH}/api/presentations/${id}/videos`,
-                    { method: "POST", body: fd }
-                );
-                const data = await res.json();
-                if (!res.ok) throw new Error(data.error || "Upload failed");
-                setOverlays((prev) => [...prev, data.overlay]);
-                setSelectedId(data.overlay.id);
-                setPropsTab("video");
-            } catch (err) {
-                setError(String(err));
-            } finally {
-                setUploading(false);
-                setUploadProgress("");
-            }
-        },
-        [id, currentSlide]
     );
 
     // ── Delete video overlay ──
@@ -332,74 +292,6 @@ function EditorContent() {
     );
 
     // ── Pointer-based drag/resize for TEXT BLOCKS ──
-    const startTextInteraction = useCallback(
-        (e: React.PointerEvent, block: TextBlock, mode: DragMode) => {
-            e.preventDefault();
-            e.stopPropagation();
-            setSelectedTextId(block.id);
-            setSelectedId(null);
-            setPropsTab("text");
-
-            const stage = stageRef.current;
-            if (!stage) return;
-
-            const stageRect = stage.getBoundingClientRect();
-            const startX = e.clientX;
-            const startY = e.clientY;
-            const startBlock = { ...block };
-
-            const onMove = (ev: PointerEvent) => {
-                const dx = ((ev.clientX - startX) / stageRect.width) * 100;
-                const dy = ((ev.clientY - startY) / stageRect.height) * 100;
-
-                if (mode.type === "move") {
-                    updateTextBlock(block.id, {
-                        x: Math.max(0, Math.min(100 - startBlock.width, startBlock.x + dx)),
-                        y: Math.max(0, startBlock.y + dy),
-                    });
-                } else {
-                    const h = mode.handle;
-                    let { x, y, width } = startBlock;
-                    if (h.includes("e")) width = Math.max(8, width + dx);
-                    if (h.includes("w")) {
-                        const newW = Math.max(8, width - dx);
-                        x = x + (width - newW);
-                        width = newW;
-                    }
-                    x = Math.max(0, x);
-                    if (x + width > 100) width = 100 - x;
-                    updateTextBlock(block.id, { x, y, width });
-                }
-            };
-
-            const onUp = () => {
-                window.removeEventListener("pointermove", onMove);
-                window.removeEventListener("pointerup", onUp);
-                // final save
-                setTextBlocks_forSave();
-            };
-
-            window.addEventListener("pointermove", onMove);
-            window.addEventListener("pointerup", onUp);
-        },
-        [updateTextBlock, setSelectedTextId]
-    );
-
-    // Helper: trigger save after drag ends (needs current state)
-    // We use a ref trick via a callback that reads the latest state
-    const setTextBlocks_forSave = useCallback(() => {
-        // saveTextBlocks reads textBlocks from closure via hook internals.
-        // We trigger it by re-reading state in a useEffect is not ideal here,
-        // so instead we call the hook's saveTextBlocks via a small wrapper.
-        // The hook's updateTextBlock with autosave=true handles this on each move;
-        // for final save we force it via the hook.
-        // SIMPLEST: call saveTextBlocks(textBlocks) — but textBlocks may be stale.
-        // Better: let the hook track latest via a ref.
-        // For now, we trigger save on each move with autosave=true.
-    }, []);
-
-    // ── Actually, use autosave=true on each text block move for simplicity ──
-    // Override startTextInteraction to use autosave
     const startTextInteractionFinal = useCallback(
         (e: React.PointerEvent, block: TextBlock, mode: DragMode) => {
             e.preventDefault();
@@ -427,7 +319,8 @@ function EditorContent() {
                     });
                 } else {
                     const h = mode.handle;
-                    let { x, y, width } = startBlock;
+                    const {y} = startBlock;
+                    let { x, width } = startBlock;
                     if (h.includes("e")) width = Math.max(8, width + dx);
                     if (h.includes("w")) {
                         const newW = Math.max(8, width - dx);
@@ -475,7 +368,7 @@ function EditorContent() {
 
     if (
         status === "unauthenticated" ||
-        (session?.user as any)?.role !== "admin"
+        (session?.user as {role?: string} | undefined)?.role !== "admin"
     ) {
         return null;
     }
@@ -606,7 +499,7 @@ function EditorContent() {
                                         >
                                             {/* eslint-disable-next-line @next/next/no-img-element */}
                                             <img
-                                                src={`${process.env.NEXT_PUBLIC_BASE_PATH}/slides/${id}/thumb-${String(n).padStart(4, "0")}.webp?v=2`}
+                                                src={`${process.env.NEXT_PUBLIC_BASE_PATH}/media/${id}/thumb-${String(n).padStart(4, "0")}.webp?v=2`}
                                                 alt={`Slide ${n}`}
                                                 loading="lazy"
                                             />
@@ -762,7 +655,7 @@ function EditorContent() {
                                             >
                                                 {/* eslint-disable-next-line @next/next/no-img-element */}
                                                 <img
-                                                    src={`${process.env.NEXT_PUBLIC_BASE_PATH}/slides/${id}/thumb-${String(n).padStart(4, "0")}.webp?v=2`}
+                                                    src={`${process.env.NEXT_PUBLIC_BASE_PATH}/media/${id}/thumb-${String(n).padStart(4, "0")}.webp?v=2`}
                                                     alt={`Slide ${n}`}
                                                     style={{
                                                         width: "100%",
@@ -804,64 +697,7 @@ function EditorContent() {
                         <span className="editor-slide-label">
                             Slide {currentSlide} of {meta.totalPages}
                         </span>
-                        <input
-                            ref={fileInputRef}
-                            type="file"
-                            accept="video/*"
-                            style={{ display: "none" }}
-                            onChange={(e) => {
-                                const f = e.target.files?.[0];
-                                if (f) uploadVideo(f);
-                                e.target.value = "";
-                            }}
-                        />
-                        <button
-                            className="btn btn--accent"
-                            onClick={() => fileInputRef.current?.click()}
-                            disabled={uploading}
-                        >
-                            {uploading ? (
-                                <>
-                                    <div className="spinner spinner--sm" />
-                                    {uploadProgress}
-                                </>
-                            ) : (
-                                "+ Add video"
-                            )}
-                        </button>
 
-                        {/* Add text block button */}
-                        <button
-                            className="btn"
-                            onClick={() => {
-                                addTextBlock(currentSlide);
-                                setPropsTab("text");
-                            }}
-                            style={{
-                                gap: "6px",
-                                display: "flex",
-                                alignItems: "center",
-                                fontSize: "12px",
-                            }}
-                            title="Add a collapsible text note to this slide"
-                        >
-                            <svg
-                                width="13"
-                                height="13"
-                                viewBox="0 0 24 24"
-                                fill="none"
-                                stroke="currentColor"
-                                strokeWidth="2"
-                                strokeLinecap="round"
-                                strokeLinejoin="round"
-                            >
-                                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                                <polyline points="14 2 14 8 20 8" />
-                                <line x1="12" y1="18" x2="12" y2="12" />
-                                <line x1="9" y1="15" x2="15" y2="15" />
-                            </svg>
-                            + Text block
-                        </button>
 
                         <a
                             href={`${process.env.NEXT_PUBLIC_BASE_PATH}/view/${id}#${currentSlide}`}
@@ -885,9 +721,8 @@ function EditorContent() {
                             className="editor-stage"
                             style={{
                                 aspectRatio: meta.aspectRatio,
-                                // @ts-ignore
                                 "--aspect": meta.aspectRatio,
-                            }}
+                            } as React.CSSProperties}
                             onClick={() => {
                                 setSelectedId(null);
                                 setSelectedTextId(null);
@@ -896,7 +731,7 @@ function EditorContent() {
                             {/* Slide image */}
                             {/* eslint-disable-next-line @next/next/no-img-element */}
                             <img
-                                src={`${process.env.NEXT_PUBLIC_BASE_PATH}/slides/${id}/slide-${String(currentSlide).padStart(4, "0")}.webp?v=2`}
+                                src={`${process.env.NEXT_PUBLIC_BASE_PATH}/media/${id}/slide-${String(currentSlide).padStart(4, "0")}.webp?v=2`}
                                 alt={`Slide ${currentSlide}`}
                                 className="editor-slide-img"
                                 draggable={false}
@@ -917,21 +752,6 @@ function EditorContent() {
                                     }}
                                 />
                             ))}
-
-                            {/* Text block overlays */}
-                            {currentTextBlocks.map((block) => (
-                                <OverlayTextBox
-                                    key={block.id}
-                                    block={block}
-                                    isSelected={block.id === selectedTextId}
-                                    onSelect={() => {
-                                        setSelectedTextId(block.id);
-                                        setSelectedId(null);
-                                        setPropsTab("text");
-                                    }}
-                                    onStartInteraction={startTextInteractionFinal}
-                                />
-                            ))}
                         </div>
                     </div>
 
@@ -943,130 +763,42 @@ function EditorContent() {
 
                 {/* ── Right panel: properties ── */}
                 <aside className="editor-props">
-                    {/* Tab switcher */}
-                    <div
-                        style={{
-                            display: "flex",
-                            borderBottom: "1px solid var(--border)",
-                            marginBottom: "12px",
-                        }}
-                    >
-                        {(["video", "text"] as PropsTab[]).map((tab) => (
-                            <button
-                                key={tab}
-                                onClick={() => setPropsTab(tab)}
-                                style={{
-                                    flex: 1,
-                                    padding: "8px 4px",
-                                    fontSize: "11px",
-                                    fontWeight: 600,
-                                    background: "none",
-                                    border: "none",
-                                    borderBottom:
-                                        propsTab === tab
-                                            ? "2px solid var(--accent)"
-                                            : "2px solid transparent",
-                                    color:
-                                        propsTab === tab
-                                            ? "var(--text)"
-                                            : "var(--text-muted)",
-                                    cursor: "pointer",
-                                    textTransform: "uppercase",
-                                    letterSpacing: "0.05em",
-                                    transition: "color 0.15s",
-                                }}
-                            >
-                                {tab === "video" ? "🎬 Video" : "📝 Text"}
-                            </button>
-                        ))}
-                    </div>
-
-                    {propsTab === "video" ? (
-                        <>
-                            <div className="editor-props-label">Video Properties</div>
-                            {selectedOverlay ? (
-                                <PropertiesPanel
-                                    overlay={selectedOverlay}
-                                    presentationId={id}
-                                    totalPages={meta.totalPages}
-                                    onUpdate={(patch) =>
-                                        updateOverlay(selectedOverlay.id, patch)
-                                    }
-                                    onSave={() => saveOverlays(overlays)}
-                                    onDelete={() => deleteOverlay(selectedOverlay.id)}
-                                />
-                            ) : (
-                                <div className="props-empty">
-                                    Select a video overlay to edit its properties
-                                </div>
-                            )}
-
-                            {currentOverlays.length > 0 && (
-                                <div className="overlay-list">
-                                    <div className="overlay-list-label">
-                                        Videos on this slide
-                                    </div>
-                                    {currentOverlays.map((o) => (
-                                        <button
-                                            key={o.id}
-                                            className={`overlay-list-item ${o.id === selectedId ? "overlay-list-item--active" : ""}`}
-                                            onClick={() => setSelectedId(o.id)}
-                                        >
-                                            <span className="overlay-list-icon">▶</span>
-                                            <span className="overlay-list-name">
-                                                {o.filename}
-                                            </span>
-                                        </button>
-                                    ))}
-                                </div>
-                            )}
-                        </>
+                    <div className="editor-props-label">Video Properties</div>
+                    {selectedOverlay ? (
+                        <PropertiesPanel
+                            overlay={selectedOverlay}
+                            presentationId={id}
+                            totalPages={meta.totalPages}
+                            onUpdate={(patch) =>
+                                updateOverlay(selectedOverlay.id, patch)
+                            }
+                            onSave={() => saveOverlays(overlays)}
+                            onDelete={() => deleteOverlay(selectedOverlay.id)}
+                        />
                     ) : (
-                        <>
-                            <div className="editor-props-label">Text Block Properties</div>
-                            {selectedTextBlock ? (
-                                <TextBlockPropertiesPanel
-                                    block={selectedTextBlock}
-                                    totalPages={meta.totalPages}
-                                    onUpdate={(patch, andSave) => updateTextBlock(selectedTextBlock.id, patch, andSave)}
+                        <div className="props-empty">
+                            Select a video overlay to edit its properties. Slide notes can be managed from the Notes button next to Bookmarks in the viewer.
+                        </div>
+                    )}
 
-                                    onSave={() =>
-                                        saveTextBlocks(textBlocks)
-                                    }
-                                    onDelete={() =>
-                                        deleteTextBlock(selectedTextBlock.id)
-                                    }
-                                />
-                            ) : (
-                                <div className="props-empty">
-                                    Select a text block to edit it, or click{" "}
-                                    <strong>+ Text block</strong> to add one to this slide.
-                                </div>
-                            )}
-
-                            {currentTextBlocks.length > 0 && (
-                                <div className="overlay-list">
-                                    <div className="overlay-list-label">
-                                        Text blocks on this slide
-                                    </div>
-                                    {currentTextBlocks.map((b) => (
-                                        <button
-                                            key={b.id}
-                                            className={`overlay-list-item ${b.id === selectedTextId ? "overlay-list-item--active" : ""}`}
-                                            onClick={() => {
-                                                setSelectedTextId(b.id);
-                                                setSelectedId(null);
-                                            }}
-                                        >
-                                            <span className="overlay-list-icon">📝</span>
-                                            <span className="overlay-list-name">
-                                                {b.title || "Untitled"}
-                                            </span>
-                                        </button>
-                                    ))}
-                                </div>
-                            )}
-                        </>
+                    {currentOverlays.length > 0 && (
+                        <div className="overlay-list">
+                            <div className="overlay-list-label">
+                                Videos on this slide
+                            </div>
+                            {currentOverlays.map((o) => (
+                                <button
+                                    key={o.id}
+                                    className={`overlay-list-item ${o.id === selectedId ? "overlay-list-item--active" : ""}`}
+                                    onClick={() => setSelectedId(o.id)}
+                                >
+                                    <span className="overlay-list-icon">▶</span>
+                                    <span className="overlay-list-name">
+                                        {o.filename}
+                                    </span>
+                                </button>
+                            ))}
+                        </div>
                     )}
                 </aside>
             </div>
@@ -1095,7 +827,7 @@ function OverlayBox({
 }) {
     const px = overlay.posX ?? 50;
     const py = overlay.posY ?? 50;
-    const posterUrl = `${process.env.NEXT_PUBLIC_BASE_PATH}/slides/${presentationId}/videos/${overlay.id}.webp`;
+    const posterUrl = `${process.env.NEXT_PUBLIC_BASE_PATH}/media/${presentationId}/videos/${overlay.id}.webp`;
 
     return (
         <div
@@ -1115,7 +847,7 @@ function OverlayBox({
             onClick={(e) => e.stopPropagation()}
         >
             <video
-                src={`${process.env.NEXT_PUBLIC_BASE_PATH}/slides/${presentationId}/videos/${overlay.filename}`}
+                src={`${process.env.NEXT_PUBLIC_BASE_PATH}/media/${presentationId}/videos/${overlay.filename}`}
                 poster={posterUrl}
                 muted
                 preload="metadata"
@@ -1292,8 +1024,8 @@ function PropertiesPanel({
             <div className="props-section">
                 <div className="props-section-label">Preview</div>
                 <video
-                    src={`${process.env.NEXT_PUBLIC_BASE_PATH}/slides/${presentationId}/videos/${overlay.filename}`}
-                    poster={`${process.env.NEXT_PUBLIC_BASE_PATH}/slides/${presentationId}/videos/${overlay.id}.webp`}
+                    src={`${process.env.NEXT_PUBLIC_BASE_PATH}/media/${presentationId}/videos/${overlay.filename}`}
+                    poster={`${process.env.NEXT_PUBLIC_BASE_PATH}/media/${presentationId}/videos/${overlay.id}.webp`}
                     controls
                     muted={overlay.muted}
                     loop={overlay.loop}

@@ -4,3 +4,6 @@ public/slides
 .git
 .idea
 *.log
+
+data
+.env*

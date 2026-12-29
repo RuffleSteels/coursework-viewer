@@ -1,5 +1,3 @@
-version: "3.9"
-
 services:
   web:
     build:
@@ -12,9 +10,11 @@ services:
     expose:
       - "3000"
     volumes:
-      - ./public/slides:/app/public/slides
+      - ./data:/app/data
     networks:
       - proxy-net
+    environment:
+      NEXTAUTH_URL: https://raffertysmith.com/coursework/api/auth
     env_file:
       - .env
 

@@ -20,7 +20,7 @@ export interface VideoOverlay {
 function overlayPath(presentationId: string) {
     return path.join(
         process.cwd(),
-        "public", "slides", presentationId, "video-overlays.json"
+        "data", "slides", presentationId, "video-overlays.json"
     );
 }
 

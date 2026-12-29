@@ -5,7 +5,7 @@
  * Runs SERVER-SIDE ONLY at upload/build time.
  * - Renders pages to PNG via Ghostscript (CLI) — zero browser deps
  * - Converts PNGs to WebP via sharp
- * - Writes everything to /public/slides/<presentationId>/
+ * - Writes everything to /data/slides/<presentationId>/
  */
 
 import "server-only";
@@ -32,6 +32,8 @@ export interface PresentationMeta {
     createdAt: string;
     isPublic?: boolean;
     password?: string;
+    passwordHash?: string;
+    textBlocks?: import("./text-blocks").TextBlock[];
     bookmarks?: Bookmark[];
 }
 
@@ -53,7 +55,7 @@ async function renderPdfToImages(
     await execFileAsync(gsBin, [
         "-dBATCH",
         "-dNOPAUSE",
-        "-dNOSAFER",
+        "-dSAFER",
         "-dQUIET",
         "-sDEVICE=png16m",          // 24-bit PNG
         `-r${RENDER_DPI}`,
@@ -61,7 +63,7 @@ async function renderPdfToImages(
         "-dGraphicsAlphaBits=4",    // anti-aliased graphics
         `-sOutputFile=${outputPattern}`,
         pdfPath,
-    ]);
+    ], {timeout: 180000});
 
     // Return sorted list of generated PNGs
     return fs
@@ -76,7 +78,7 @@ export async function processPdf(
     presentationId: string,
     title: string
 ): Promise<PresentationMeta> {
-    const outputDir = path.join(process.cwd(), "public", "slides", presentationId);
+    const outputDir = path.join(process.cwd(), "data", "slides", presentationId);
     fs.mkdirSync(outputDir, { recursive: true });
 
     // ── Step 1: render pages via Ghostscript ──
@@ -154,8 +156,9 @@ export async function processPdf(
 }
 
 export function updatePresentationMeta(presentationId: string, updates: Partial<PresentationMeta>): PresentationMeta | null {
+    if (!/^[a-f0-9]{8}$/.test(presentationId)) return null;
     const p = path.join(
-        process.cwd(), "public", "slides", presentationId, "meta.json"
+        process.cwd(), "data", "slides", presentationId, "meta.json"
     );
     if (!fs.existsSync(p)) return null;
     const current = JSON.parse(fs.readFileSync(p, "utf-8"));
@@ -165,15 +168,16 @@ export function updatePresentationMeta(presentationId: string, updates: Partial<
 }
 
 export function getPresentationMeta(presentationId: string): PresentationMeta | null {
+    if (!/^[a-f0-9]{8}$/.test(presentationId)) return null;
     const p = path.join(
-        process.cwd(), "public", "slides", presentationId, "meta.json"
+        process.cwd(), "data", "slides", presentationId, "meta.json"
     );
     if (!fs.existsSync(p)) return null;
     return JSON.parse(fs.readFileSync(p, "utf-8"));
 }
 
 export function listPresentations(): PresentationMeta[] {
-    const slidesDir = path.join(process.cwd(), "public", "slides");
+    const slidesDir = path.join(process.cwd(), "data", "slides");
     if (!fs.existsSync(slidesDir)) return [];
     return fs
         .readdirSync(slidesDir)

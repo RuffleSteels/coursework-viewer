@@ -11,7 +11,7 @@ function log(msg) {
 }
 
 async function run() {
-    const dir = path.join(process.cwd(), "public", "slides", id);
+    const dir = path.join(process.cwd(), "data", "slides", id);
 
     const sourceFiles = fs
         .readdirSync(dir)

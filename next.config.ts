@@ -1,57 +1,25 @@
-/** @type {import('next').NextConfig} */
-const isProd = process.env.NODE_ENV === 'production';
+import type { NextConfig } from "next";
 
-const nextConfig = {
-    // Only apply the subpath prefix when building for production
-    basePath: isProd ? '/coursework' : '',
-    assetPrefix: isProd ? '/coursework' : '',
-
-    // These moved out of 'experimental' in Next.js 15
-    serverExternalPackages: ["sharp"],
-
-    experimental: {
-        serverActions: {
-            bodySizeLimit: '210mb',
-        },
-    },
-
-    async headers() {
-        return [
-            {
-                source: "/slides/:path*",
-                headers: [
-                    {
-                        key: "Cache-Control",
-                        value: "public, max-age=31536000, immutable",
-                    },
-                ],
-            },
-            {
-                source: "/slides/:presentationId/:file",
-                headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
-            },
-            {
-                source: "/slides/:presentationId/videos/:file",
-                headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
-            },
-            {
-                source: "/slides/:presentationId/video-overlays.json",
-                headers: [{ key: "Cache-Control", value: "public, s-maxage=60, stale-while-revalidate=300" }],
-            },
-            {
-                source: "/api/presentations/:id",
-                headers: [{ key: "Cache-Control", value: "public, s-maxage=3600, stale-while-revalidate=86400" }],
-            },
-        ];
-    },
-
-    webpack: (config: { resolve: { alias: { canvas: boolean; }; }; }) => {
-        config.resolve.alias.canvas = false;
-        return config;
-    },
-
-    // Ensure standalone output for Docker
-    output: 'standalone',
+const config: NextConfig = {
+  basePath: "/coursework",
+  output: "standalone",
+  outputFileTracingExcludes: { "/*": ["./data/**", "./.env*"] },
+  poweredByHeader: false,
+  serverExternalPackages: ["sharp"],
+  async redirects() {
+    return [{source:"/private/index.html",destination:"/view/private",permanent:false}];
+  },
+  async headers() {
+    return [
+      { source:"/:path*", headers: [
+        { key: "X-Content-Type-Options", value: "nosniff" },
+        { key: "Referrer-Policy", value: "same-origin" },
+        { key: "Content-Security-Policy", value: "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline'" + (process.env.NODE_ENV === "development" ? " 'unsafe-eval'" : "") + "; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: blob: https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'" },
+      ] },
+      { source:"/view/private", headers: [
+        { key: "Referrer-Policy", value: "no-referrer" },
+      ] },
+    ];
+  },
 };
-
-export default nextConfig;
+export default config;

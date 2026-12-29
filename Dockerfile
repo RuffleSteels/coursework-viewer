@@ -1,4 +1,4 @@
-FROM node:20-alpine AS deps
+FROM node:24-alpine AS deps
 RUN apk add --no-cache libc6-compat
 WORKDIR /app
 
@@ -6,7 +6,7 @@ COPY package.json package-lock.json ./
 RUN npm ci
 
 # ---------- builder ----------
-FROM node:20-alpine AS builder
+FROM node:24-alpine AS builder
 WORKDIR /app
 ENV NODE_ENV=production
 
@@ -26,19 +26,19 @@ COPY . .
 RUN npm run build
 
 # ---------- runner ----------
-FROM node:20-alpine AS runner
+FROM node:24-alpine AS runner
 WORKDIR /app
 
 ENV NODE_ENV=production
 # ENV NEXT_TELEMETRY_DISABLED 1
 
-RUN apk add --no-cache ghostscript curl
+RUN apk add --no-cache ghostscript ffmpeg
 
 RUN addgroup --system --gid 1001 nodejs
 RUN adduser --system --uid 1001 nextjs
 
-RUN mkdir -p /app/public/slides \
-    && chown -R nextjs:nodejs /app/public/slides
+RUN mkdir -p /app/data/slides \
+    && chown -R nextjs:nodejs /app/data
 
 # Set the correct permission for prerender cache
 RUN mkdir .next
@@ -49,6 +49,8 @@ RUN chown nextjs:nodejs .next
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 
+COPY --from=builder /app/public/engines ./public/engines
+COPY --from=builder /app/scripts ./scripts
 USER nextjs
 
 EXPOSE 3000

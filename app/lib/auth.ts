@@ -1,10 +1,14 @@
+import { limited } from "./throttle";
+import { getUserById, verifyUser } from "./accounts";
 // app/lib/auth.ts
 import { NextAuthOptions } from "next-auth";
 import CredentialsProvider from "next-auth/providers/credentials";
+
 const isProd = process.env.NODE_ENV === "production";
-const basePath = isProd ? "/coursework" : "";
+const basePath = "/coursework";
+
 export const authOptions: NextAuthOptions = {
-    useSecureCookies: true,
+    useSecureCookies: isProd,
     providers: [
         CredentialsProvider({
             name: "Credentials",
@@ -13,39 +17,66 @@ export const authOptions: NextAuthOptions = {
                 password: { label: "Password", type: "password" }
             },
             async authorize(credentials) {
-                if (credentials?.username === "admin" && credentials?.password === process.env.ADMIN_PASSWORD) {
-                    return { id: "1", name: "Admin", email: "admin@folium.com", role: "admin" };
+                const rawUser = credentials?.username?.trim() || "";
+                const password = credentials?.password || "";
+                if (!rawUser || !password) return null;
+
+                // Preserve existing admin login
+                if (rawUser === "admin") {
+                    if (limited("admin") || !process.env.ADMIN_PASSWORD) return null;
+                    if (password === process.env.ADMIN_PASSWORD) {
+                        return { id: "admin", name: "Admin", email: "admin@folium.com", role: "admin" };
+                    }
+                    return null;
                 }
-                return null;
+
+                // Standard user account login
+                const key = "user:" + rawUser.toLowerCase();
+                if (limited(key)) return null;
+                const user = await verifyUser(rawUser, password);
+                if (!user) return null;
+                return {
+                    id: user.id,
+                    name: user.displayName,
+                    email: user.username,
+                    role: "user",
+                };
             }
         })
     ],
     callbacks: {
         async redirect({ url, baseUrl }) {
-            // Handle relative URLs
-            if (url.startsWith("/")) {
-                return `${baseUrl}${basePath}${url}`;
-            }
-
-            // Allow same-origin URLs
-            if (url.startsWith(baseUrl)) {
-                return url;
-            }
-
-            // Fallback
-            return `${baseUrl}${basePath}`;
+            try {
+                const target = new URL(url, baseUrl);
+                if (target.origin === new URL(baseUrl).origin &&
+                    (target.pathname === basePath || target.pathname.startsWith(basePath + "/"))) return target.href;
+            } catch { /* Fall back to the viewer home. */ }
+            return new URL(basePath, baseUrl).href;
         },
 
-        async jwt({ token, user }) {
+        async jwt({ token, user, trigger }) {
             if (user) {
-                token.role = (user as any).role;
+                token.id = user.id;
+                token.role = (user as {role?: string}).role;
+                token.username = user.email || user.name;
+            }
+            if (trigger === "update" && typeof token.id === "string" && token.id !== "admin") {
+                const fresh = await getUserById(token.id);
+                if (fresh) {
+                    token.name = fresh.displayName;
+                    token.username = fresh.username;
+                    token.email = fresh.email || fresh.username;
+                }
             }
             return token;
         },
 
         async session({ session, token }) {
             if (session.user) {
-                (session.user as any).role = token.role;
+                const u = session.user as {id?: unknown; role?: unknown; username?: unknown};
+                u.id = token.id || token.sub;
+                u.role = token.role;
+                u.username = token.username;
             }
             return session;
         }

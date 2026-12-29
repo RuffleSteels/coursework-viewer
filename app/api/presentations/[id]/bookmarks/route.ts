@@ -1,19 +1,15 @@
+import { guard, sanitized } from "@/app/lib/access";
 import { NextRequest, NextResponse } from "next/server";
-import { getServerSession } from "next-auth/next";
 import { updatePresentationMeta, getPresentationMeta } from "@/app/lib/pdf-processor";
-import { authOptions } from "@/app/lib/auth";
 
 export async function POST(
     req: NextRequest,
     { params }: { params: Promise<{ id: string }> }
 ) {
-  const session = await getServerSession(authOptions);
-
-  if (!session || (session.user as any)?.role !== 'admin') {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
 
   const { id } = await params;
+    const denied = await guard(id, true);
+    if (denied) return denied;
   const { bookmarks } = await req.json();
 
   const updatedMeta = updatePresentationMeta(id, { bookmarks });
@@ -22,7 +18,7 @@ export async function POST(
     return NextResponse.json({ error: "Presentation not found" }, { status: 404 });
   }
 
-  return NextResponse.json(updatedMeta);
+  return NextResponse.json(sanitized(updatedMeta));
 }
 
 export async function GET(
@@ -30,6 +26,8 @@ export async function GET(
     { params }: { params: Promise<{ id: string }> }
 ) {
     const { id } = await params;
+    const denied = await guard(id, false);
+    if (denied) return denied;
     const meta = getPresentationMeta(id);
     if (!meta) return NextResponse.json({ error: "Not found" }, { status: 404 });
     return NextResponse.json(meta.bookmarks || []);
