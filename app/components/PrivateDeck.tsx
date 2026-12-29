@@ -19,7 +19,7 @@ export interface Deck {
   videos:null|((index:number,host:HTMLDivElement)=>Promise<()=>void>);
   edit:null|((index:number,canvas:HTMLCanvasElement)=>Promise<unknown>);
   reorder?:null|((nextZeroBasedOrder:number[])=>Promise<void>);
-  download:()=>Promise<Uint8Array>;
+  download:(onProgress?:(info:{pct:number|null})=>void)=>Promise<Uint8Array>;
   dispose:()=>void;
 }
 
@@ -186,8 +186,13 @@ function Opened({fragment}:{fragment:string}){
     if(!deck)return;
     message("Preparing download…");
     try{
+      const bytes = await deck.download((info) => {
+        if (info?.pct !== null && info?.pct !== undefined) {
+          message(`Preparing download… ${info.pct}%`);
+        }
+      });
       const a=document.createElement("a");
-      a.href=URL.createObjectURL(new Blob([new Uint8Array(await deck.download())]));
+      a.href=URL.createObjectURL(new Blob([new Uint8Array(bytes)]));
       a.download=deck.name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);
       message("");
     }catch{message("Download failed. Try again.")}

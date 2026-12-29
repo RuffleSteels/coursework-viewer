@@ -172,8 +172,9 @@ export async function openFile(fragment, originalFragment = fragment, onProgress
     const edited = new Set(Array.isArray(meta.edited) ? meta.edited.map(Number) : []);
     const slideUrls = meta.slideUrls || {};
     const settings = (iv, n) => options(iv, id + ":slide:" + n);
+    let highPriorityInFlight = 0;
 
-    async function read(n, { cacheable = false } = {}) {
+    async function read(n, { cacheable = false, priority = "auto" } = {}) {
       const cacheKey = `${api}?id=${id}&slide=${n}`;
       if (cacheable && typeof caches !== "undefined") {
         try {
@@ -187,30 +188,35 @@ export async function openFile(fragment, originalFragment = fragment, onProgress
         } catch {}
       }
 
-      // Prefer direct CDN / R2 URL (skips Next.js proxy hop) for read-only / preview chunks
-      let result = null;
-      const directUrl = slideUrls[String(n)];
-      if (directUrl && (cacheable || role !== "owner")) {
-        try {
-          const isVersionedCdn = directUrl.includes("?v=");
-          const r = await fetch(directUrl, { mode: "cors", credentials: "omit", cache: isVersionedCdn ? "default" : "no-store" });
-          if (r.ok) result = r;
-        } catch {}
+      if (priority === "high") highPriorityInFlight++;
+      try {
+        // Prefer direct CDN / R2 URL (skips Next.js proxy hop) for read-only / preview chunks
+        let result = null;
+        const directUrl = slideUrls[String(n)];
+        if (directUrl && (cacheable || role !== "owner")) {
+          try {
+            const isVersionedCdn = directUrl.includes("?v=");
+            const r = await fetch(directUrl, { mode: "cors", credentials: "omit", cache: isVersionedCdn ? "default" : "no-store", priority });
+            if (r.ok) result = r;
+          } catch {}
+        }
+        if (!result) {
+          result = await request(api + "?id=" + id + "&slide=" + n, { ...access, priority });
+        }
+        if (!result.ok) throw Error();
+        const tag = result.headers.get("ETag") || "none";
+        if (result.status === 204) return { tag };
+        const encrypted = new Uint8Array(await result.arrayBuffer());
+        if (cacheable && typeof caches !== "undefined") {
+          void caches.open("vellum-vault-v1").then((c) =>
+            c.put(cacheKey, new Response(encrypted, { headers: { "Content-Type": "application/octet-stream" } }))
+          ).catch(() => {});
+        }
+        const plain = await crypto.subtle.decrypt(settings(encrypted.subarray(0, 12), n), await decryptKeyPromise, encrypted.subarray(12));
+        return { tag, data: new Uint8Array(plain) };
+      } finally {
+        if (priority === "high") highPriorityInFlight = Math.max(0, highPriorityInFlight - 1);
       }
-      if (!result) {
-        result = await request(api + "?id=" + id + "&slide=" + n, access);
-      }
-      if (!result.ok) throw Error();
-      const tag = result.headers.get("ETag") || "none";
-      if (result.status === 204) return { tag };
-      const encrypted = new Uint8Array(await result.arrayBuffer());
-      if (cacheable && typeof caches !== "undefined") {
-        void caches.open("vellum-vault-v1").then((c) =>
-          c.put(cacheKey, new Response(encrypted, { headers: { "Content-Type": "application/octet-stream" } }))
-        ).catch(() => {});
-      }
-      const plain = await crypto.subtle.decrypt(settings(encrypted.subarray(0, 12), n), await decryptKeyPromise, encrypted.subarray(12));
-      return { tag, data: new Uint8Array(plain) };
     }
 
     async function write(n, patch, tag) {
@@ -265,8 +271,8 @@ export async function openFile(fragment, originalFragment = fragment, onProgress
       return "";
     };
 
-    // Helper to fetch & decrypt the full encrypted file (from CacheStorage -> presigned R2 URL -> /api/vault)
-    async function loadFullFile(progressCb) {
+    // Helper to fetch & decrypt the full encrypted file (from CacheStorage -> CDN/R2 URL -> /api/vault)
+    async function loadFullFile(progressCb, { background = false } = {}) {
       const total = Number(meta.size || 0);
       const cacheKey = `${api}?id=${id}&v=${total}`;
       let body = null;
@@ -286,12 +292,17 @@ export async function openFile(fragment, originalFragment = fragment, onProgress
         if (meta.fileUrl) {
           try {
             const isVersionedCdn = meta.fileUrl.includes("?v=");
-            const direct = await fetch(meta.fileUrl, { mode: "cors", credentials: "omit", cache: isVersionedCdn ? "default" : "no-store" });
+            const direct = await fetch(meta.fileUrl, {
+              mode: "cors",
+              credentials: "omit",
+              cache: isVersionedCdn ? "default" : "no-store",
+              priority: background ? "low" : "auto",
+            });
             if (direct.ok) res = direct;
           } catch {}
         }
         if (!res) {
-          res = await request(api + "?id=" + id, access);
+          res = await request(api + "?id=" + id, { ...access, priority: background ? "low" : "auto" });
           if (!res.ok) throw Error();
         }
         const streamTotal = total || Number(res.headers.get("X-File-Size") || res.headers.get("Content-Length") || "0");
@@ -303,6 +314,10 @@ export async function openFile(fragment, originalFragment = fragment, onProgress
           const totalMB = streamTotal > 0 ? streamTotal / (1024 * 1024) : 0;
           progressCb?.({ label: "Opening presentation…", pct: streamTotal > 0 ? 0 : null, loadedMB: 0, totalMB, remainingMB: totalMB, etaSec: null });
           while (true) {
+            if (background && highPriorityInFlight > 0) {
+              await new Promise((r) => setTimeout(r, 20));
+              continue;
+            }
             const { done, value } = await reader.read();
             if (done) break;
             chunks.push(value);
@@ -370,9 +385,9 @@ export async function openFile(fragment, originalFragment = fragment, onProgress
           return pending;
         };
 
-        const readPreview = async (orig) => {
+        const readPreview = async (orig, { priority = "auto" } = {}) => {
           try {
-            const rec = await read(`p${orig}`, { cacheable: true });
+            const rec = await read(`p${orig}`, { cacheable: true, priority });
             return rec.data || null;
           } catch {
             return null;
@@ -384,7 +399,7 @@ export async function openFile(fragment, originalFragment = fragment, onProgress
           edited,
           read,
           readPreview,
-          loadFull: () => loadFullFile(null),
+          loadFull: (progressCb) => loadFullFile(progressCb, { background: true }),
           write: role === "owner" ? write : null,
           fontState,
           saveFonts,

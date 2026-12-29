@@ -76,15 +76,16 @@ export function lazyViewer({manifest,edited,read,readPreview,loadFull,write,font
     : Array.from({length:count},(_,i)=>i);
   const mapIndex=n=>slideOrder[n]??n;
   let fullViewerPromise=null;
+  let fullProgressListeners=new Set();
   const previewPromises=new Map();
   const canvasTokens=new WeakMap();
 
-  function fetchPreviewBytes(orig){
+  function fetchPreviewBytes(orig, priority="auto"){
     const cached=previewCache.get(orig);
     if(cached)return Promise.resolve(cached);
     let pending=previewPromises.get(orig);
     if(!pending){
-      pending=Promise.resolve(readPreview(orig)).then(bytes=>{
+      pending=Promise.resolve(readPreview(orig, { priority })).then(bytes=>{
         previewPromises.delete(orig);
         if(bytes)previewCache.set(orig,bytes);
         return bytes;
@@ -105,16 +106,24 @@ export function lazyViewer({manifest,edited,read,readPreview,loadFull,write,font
       if(edited.has(orig)){
         if(!patches.has(orig))void loadPatch(orig).catch(()=>{});
       }else if(!previewCache.has(orig)&&!previewPromises.has(orig)){
-        void fetchPreviewBytes(orig).catch(()=>{});
+        void fetchPreviewBytes(orig, "low").catch(()=>{});
       }
     }
   }
 
-  function ensureFull(){
+  function ensureFull(onProgress){
+    if(onProgress)fullProgressListeners.add(onProgress);
     if(!fullViewerPromise){
-      fullViewerPromise=loadFull().then(({file,pages})=>
-        viewer({file,pages,edited,read,write,name,fontState,saveFonts,initialOrder:slideOrder,saveOrder})
-      );
+      fullViewerPromise=loadFull((info)=>{
+        for(const cb of fullProgressListeners)cb(info);
+      }).then(({file,pages})=>{
+        fullProgressListeners.clear();
+        return viewer({file,pages,edited,read,write,name,fontState,saveFonts,initialOrder:slideOrder,saveOrder});
+      }).catch(err=>{
+        fullViewerPromise=null;
+        fullProgressListeners.clear();
+        throw err;
+      });
     }
     return fullViewerPromise;
   }
@@ -143,8 +152,8 @@ export function lazyViewer({manifest,edited,read,readPreview,loadFull,write,font
         if(v.reorder)await v.reorder(nextZeroBased);
       }
     }:null,
-    async download(){
-      const v=await ensureFull();
+    async download(onProgress){
+      const v=await ensureFull(onProgress);
       return v.download();
     },
     async videos(n,host){
@@ -177,7 +186,7 @@ export function lazyViewer({manifest,edited,read,readPreview,loadFull,write,font
           return;
         }
       }
-      const bytes=await fetchPreviewBytes(orig);
+      const bytes=await fetchPreviewBytes(orig, small ? "low" : "high");
       if(bytes){
         await drawBitmap(bytes);
         return;
